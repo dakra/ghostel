@@ -20,6 +20,8 @@ pub const Scratch = struct {
 const ResizeContext = struct {
     scratch: *Scratch,
     alloc: Allocator,
+    band: Destination,
+    channels: u32,
     failure: ?anyerror = null,
 
     fn acquire(context: ?*anyopaque, size: usize) callconv(.c) ?*anyopaque {
@@ -33,6 +35,28 @@ const ResizeContext = struct {
             return null;
         };
         return self.scratch.working.items.ptr;
+    }
+
+    fn write(
+        pixels: ?*const anyopaque,
+        count: c_int,
+        x: c_int,
+        y: c_int,
+        user_data: ?*anyopaque,
+    ) callconv(.c) void {
+        const scratch_allocator: *const stb.GhostelResizeScratch = @ptrCast(@alignCast(user_data.?));
+        const self: *const @This() = @ptrCast(@alignCast(scratch_allocator.context.?));
+
+        // stb delivers scanline slices in full output coordinates.
+        const col: usize = @intCast(x - self.band.x);
+        const row: usize = @intCast(y - self.band.y);
+        std.debug.assert(row < self.band.height and
+            col + @as(usize, @intCast(count)) <= self.band.width);
+
+        const offset = (row * self.band.width + col) * self.channels;
+        const len = @as(usize, @intCast(count)) * self.channels;
+        const bytes: [*]const u8 = @ptrCast(pixels.?);
+        @memcpy(self.scratch.sampled.items[offset..][0..len], bytes[0..len]);
     }
 };
 
@@ -88,46 +112,12 @@ pub fn draw(
             @as(usize, @intCast(left - dest.x)) * source.channels;
         pixels = pixels[skip..];
     } else {
-        try checkResizeScratch(rect, dest, w, h, source.channels);
-        const output_len = try std.math.mul(usize, try std.math.mul(usize, w, h), source.channels);
-        try scratch.sampled.ensureTotalCapacityPrecise(alloc, output_len);
-        scratch.sampled.items.len = output_len;
-        var context: ResizeContext = .{ .scratch = scratch, .alloc = alloc };
-        var callbacks: stb.GhostelResizeScratch = .{
-            .context = &context,
-            .acquire = &ResizeContext.acquire,
-        };
-        const alpha: c_int = if (source.channels == 2 or source.channels == 4)
-            @intCast(source.channels - 1)
-        else
-            stb.STBIR_ALPHA_CHANNEL_NONE;
-        const ok = stb.stbir_resize_subpixel(
-            pixels.ptr,
-            std.math.cast(c_int, rect.width) orelse return error.ImageTooLarge,
-            std.math.cast(c_int, rect.height) orelse return error.ImageTooLarge,
-            std.math.cast(c_int, stride) orelse return error.ImageTooLarge,
-            scratch.sampled.items.ptr,
-            std.math.cast(c_int, w) orelse return error.ImageTooLarge,
-            std.math.cast(c_int, h) orelse return error.ImageTooLarge,
-            0,
-            stb.STBIR_TYPE_UINT8,
-            @intCast(source.channels),
-            alpha,
-            0,
-            stb.STBIR_EDGE_CLAMP,
-            stb.STBIR_EDGE_CLAMP,
-            stb.STBIR_FILTER_TRIANGLE,
-            stb.STBIR_FILTER_TRIANGLE,
-            stb.STBIR_COLORSPACE_LINEAR,
-            &callbacks,
-            @as(f32, @floatFromInt(dest.width)) / @as(f32, @floatFromInt(rect.width)),
-            @as(f32, @floatFromInt(dest.height)) / @as(f32, @floatFromInt(rect.height)),
-            @floatFromInt(left - dest.x),
-            @floatFromInt(top - dest.y),
-        );
-        if (context.failure) |err| return err;
-        if (ok == 0) return error.ImageResizeFailed;
-        pixels = scratch.sampled.items;
+        pixels = try resizeBand(alloc, scratch, pixels, stride, source.channels, rect, dest, .{
+            .x = left - dest.x,
+            .y = top - dest.y,
+            .width = w,
+            .height = h,
+        });
         pixel_stride = w * source.channels;
     }
 
@@ -148,14 +138,81 @@ pub fn draw(
     }
 }
 
-/// Conservative bound for stb's triangle-filter working buffers. In particular,
-/// its vertical ring buffer grows with the downsampling ratio, not band height.
-/// Keep calculations below its signed-int limits as well as our memory budget.
+/// Sample a band in full placement coordinates into packed scratch storage.
+fn resizeBand(
+    alloc: Allocator,
+    scratch: *Scratch,
+    input: []const u8,
+    stride: u32,
+    channels: u32,
+    rect: SourceRect,
+    dest: Destination,
+    band: Destination,
+) ![]const u8 {
+    try checkResizeScratch(rect, dest, band.width, band.height, channels);
+
+    const layout: stb.stbir_pixel_layout = switch (channels) {
+        1 => stb.STBIR_1CHANNEL,
+        2 => stb.STBIR_RA,
+        3 => stb.STBIR_RGB,
+        4 => stb.STBIR_RGBA,
+        else => unreachable,
+    };
+
+    var resize: stb.STBIR_RESIZE = undefined;
+    stb.stbir_resize_init(
+        &resize,
+        input.ptr,
+        std.math.cast(c_int, rect.width) orelse return error.ImageTooLarge,
+        std.math.cast(c_int, rect.height) orelse return error.ImageTooLarge,
+        stride,
+        null,
+        std.math.cast(c_int, dest.width) orelse return error.ImageTooLarge,
+        std.math.cast(c_int, dest.height) orelse return error.ImageTooLarge,
+        0,
+        layout,
+        stb.STBIR_TYPE_UINT8,
+    );
+
+    // Set both subrects to keep the full placement's scale and sample positions.
+    if (stb.stbir_set_pixel_subrect(
+        &resize,
+        @intCast(band.x),
+        @intCast(band.y),
+        @intCast(band.width),
+        @intCast(band.height),
+    ) == 0)
+        return error.ImageResizeFailed;
+
+    const output_len = try std.math.mul(usize, try std.math.mul(usize, band.width, band.height), channels);
+    try scratch.sampled.ensureTotalCapacityPrecise(alloc, output_len);
+    scratch.sampled.items.len = output_len;
+
+    var context: ResizeContext = .{
+        .scratch = scratch,
+        .alloc = alloc,
+        .band = band,
+        .channels = channels,
+    };
+    var scratch_allocator: stb.GhostelResizeScratch = .{
+        .context = &context,
+        .acquire = &ResizeContext.acquire,
+    };
+    stb.stbir_set_user_data(&resize, &scratch_allocator);
+    _ = stb.stbir_set_filters(&resize, stb.STBIR_FILTER_TRIANGLE, stb.STBIR_FILTER_TRIANGLE);
+    stb.stbir_set_pixel_callbacks(&resize, null, &ResizeContext.write);
+
+    const ok = stb.stbir_resize_extended(&resize);
+    if (context.failure) |err| return err;
+    if (ok == 0) return error.ImageResizeFailed;
+    return scratch.sampled.items;
+}
+
+/// Preflight work for extreme triangle-filter footprints before entering stb.
+/// The allocation callback separately enforces the actual working-memory cap.
 fn checkResizeScratch(rect: SourceRect, dest: Destination, width: u32, height: u32, channels: u32) !void {
     const ring_rows = (2 * @as(u64, rect.height) + dest.height - 1) / dest.height + 3;
     const ring_bytes = ring_rows * width * channels * @sizeOf(f32);
-    // Covers contributor/coefficient arrays, the decode row (including filter
-    // margins), horizontal work row, and encode row for the fixed triangle filter.
     const other_bytes = 128 * (@as(u64, rect.width) + rect.height + width + height);
     if (ring_bytes + other_bytes > max_scratch_bytes) return error.ImageTooLarge;
 }
@@ -312,7 +369,29 @@ test "band sampling matches a full placement without seams" {
             for (band, full[i * band.len ..][0..band.len]) |actual, expected|
                 try testing.expect(@abs(@as(i16, actual) - expected) <= 1);
         }
+        var clipped: [3 * 2 * 4]u8 = @splat(0);
+        try draw(testing.allocator, &scratch, &clipped, 3, 2, case.source, case.rect, .{ .x = -2, .y = -3, .width = 6, .height = 8 }, null);
+        for (0..2) |y| {
+            const expected = full[((y + 3) * 6 + 2) * 4 ..][0 .. 3 * 4];
+            for (clipped[y * 3 * 4 ..][0 .. 3 * 4], expected) |actual, want|
+                try testing.expect(@abs(@as(i16, actual) - want) <= 1);
+        }
     }
+}
+
+test "triangle downscale normalizes the 7-to-5 ratio in a clipped band" {
+    var scratch: Scratch = .{};
+    defer scratch.deinit(testing.allocator);
+    const pixel = [4]u8{ 51, 102, 153, 255 };
+    const data: [7 * pixel.len]u8 = std.simd.repeat(7 * pixel.len, pixel);
+    const source: Source = .{ .data = &data, .width = 1, .height = 7, .channels = 4 };
+    const rect: SourceRect = .{ .x = 0, .y = 0, .width = 1, .height = 7 };
+    var full: [5 * 4]u8 = @splat(0);
+    try draw(testing.allocator, &scratch, &full, 1, 5, source, rect, .{ .x = 0, .y = 0, .width = 1, .height = 5 }, null);
+    for (0..5) |y| try testing.expectEqualSlices(u8, &pixel, full[y * pixel.len ..][0..pixel.len]);
+    var band: [4]u8 = @splat(0);
+    try draw(testing.allocator, &scratch, &band, 1, 1, source, rect, .{ .x = 0, .y = -2, .width = 1, .height = 5 }, null);
+    try testing.expectEqualSlices(u8, full[8..12], &band);
 }
 
 test "transparent source colors do not bleed into scaled edges" {
@@ -334,6 +413,20 @@ test "transparent source colors do not bleed into scaled edges" {
     for (0..4) |i| try testing.expectEqual(@as(u8, 0), canvas[i * 4 + 1]);
     unpremultiply(&canvas);
     try testing.expectEqual(@as(u8, 255), canvas[0]);
+}
+
+test "a small band of a huge placement does not allocate the full image" {
+    var scratch: Scratch = .{};
+    defer scratch.deinit(testing.allocator);
+    const pixel = [4]u8{ 51, 102, 153, 255 };
+    const source: Source = .{ .data = &pixel, .width = 1, .height = 1, .channels = 4 };
+    const rect: SourceRect = .{ .x = 0, .y = 0, .width = 1, .height = 1 };
+    const dest: Destination = .{ .x = -32000, .y = -64000, .width = 65536, .height = 65536 };
+    var canvas: [6 * 2 * 4]u8 = @splat(0);
+    try draw(testing.allocator, &scratch, &canvas, 6, 2, source, rect, dest, null);
+    for (0..12) |i| try testing.expectEqualSlices(u8, &pixel, canvas[i * 4 ..][0..4]);
+    try testing.expectEqual(canvas.len, scratch.sampled.capacity);
+    try testing.expect(scratch.working.capacity < 1024 * 1024);
 }
 
 test "resizing reuses sampled pixels and stb working memory after warmup" {
@@ -394,7 +487,12 @@ test "stb working memory rejects an over-budget request without allocating" {
     var rejecting = testing.FailingAllocator.init(testing.allocator, .{ .fail_index = 0 });
     var scratch: Scratch = .{};
     defer scratch.deinit(testing.allocator);
-    var context: ResizeContext = .{ .scratch = &scratch, .alloc = rejecting.allocator() };
+    var context: ResizeContext = .{
+        .scratch = &scratch,
+        .alloc = rejecting.allocator(),
+        .band = .{ .x = 0, .y = 0, .width = 1, .height = 1 },
+        .channels = 4,
+    };
     try testing.expect(ResizeContext.acquire(&context, max_scratch_bytes + 1) == null);
     try testing.expectEqual(error.ImageTooLarge, context.failure.?);
     try testing.expect(!rejecting.has_induced_failure);
