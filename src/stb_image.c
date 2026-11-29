@@ -22,7 +22,7 @@ static void *ghostel_resize_alloc(size_t size, void *context)
 #define STBIR_MALLOC(size, context) ghostel_resize_alloc(size, context)
 #define STBIR_FREE(ptr, context) ((void)(ptr), (void)(context))
 #define STB_IMAGE_RESIZE_IMPLEMENTATION
-#include "stb_image_resize.h"
+#include "stb_image_resize2.h"
 
 extern unsigned char *ghostel_png_compress(const unsigned char *data, int data_len,
                                           int *out_len, int quality);
