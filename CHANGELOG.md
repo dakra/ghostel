@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.68.0] — 2026-11-30
+
 ### Changed
 - Acknowledging a `done` or `error` program status keeps the root record of
   a program still reporting its status with OSC 7501 as `idle`, with its app
@@ -11,6 +13,15 @@ All notable changes to this project will be documented in this file.
   agent waiting at its prompt.  `ghostel-program-status-functions` gets that
   `idle` record as NEW where it got nil.
 - A new prompt or the process exit drops `idle` program status records too.
+- `ghostel-shell` defaults to the same shell as `M-x shell`: it checks
+  `explicit-shell-file-name`, `ESHELL`, and `SHELL` before falling back to
+  `shell-file-name`.
+
+### Fixed
+- Kitty image rows align to the text baseline, avoiding extra row height
+  when Emacs rounds the centered image ascent differently from the font's.
+- Kitty image downscaling uses `stb_image_resize2` to preserve uniform
+  colors at ratios where the old resizer produced uneven brightness.
 
 ## [0.67.0] — 2026-11-25
 
