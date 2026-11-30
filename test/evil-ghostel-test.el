@@ -1025,6 +1025,24 @@ Covers a soft-wrapped row and a regexp match ending past the cursor."
          (should (= (point) bol))
          (should (= (length sent) cursor-col)))))))
 
+(ert-deftest evil-ghostel-test-bridged-terminal-is-live ()
+  "A bridged terminal is live through its SEND function, without a process."
+  (with-temp-buffer
+    (ghostel-mode)
+    (evil-local-mode 1)
+    (evil-ghostel-mode 1)
+    (setq-local ghostel--term t
+                ghostel--term-rows 100
+                ghostel--input-mode 'semi-char
+                ghostel--pty-out-function #'ignore)
+    (cl-letf (((symbol-function 'ghostel--alt-screen-p) (lambda (&rest _) nil)))
+      (should (evil-ghostel--terminal-live-p))
+      (should (evil-ghostel--prompt-active-p))
+      ;; As after `ghostel-end-terminal'.
+      (setq-local ghostel--pty-out-function nil)
+      (should-not (evil-ghostel--terminal-live-p))
+      (should-not (evil-ghostel--prompt-active-p)))))
+
 (ert-deftest evil-ghostel-test-dead-process-falls-back-to-plain-evil ()
   "After the child exits, evil-ghostel stops driving the terminal (issue #555).
 `evil-ghostel--terminal-live-p' and `evil-ghostel--prompt-active-p' turn off once
@@ -1473,6 +1491,66 @@ current."
                  (lambda (_buf) (cl-incf redraw-calls))))
         (evil-ghostel--sync-render)
         (should (zerop redraw-calls))))))
+
+(defun evil-ghostel-test--bridged-sync-timeouts (step)
+  "Run `sync-render' in a bridged terminal on a virtual clock.
+STEP is called with the number of each `accept-process-output' call.  It
+returns (ELAPSED . OUTPUT), or nil for a wait that times out.
+Return the timeouts of the calls in milliseconds."
+  (let ((clock 1000.0)
+        (n 0)
+        (timeouts nil)
+        (ghostel--process nil)
+        (ghostel--pty-out-function #'ignore))
+    (cl-letf (((symbol-function 'float-time) (lambda (&rest _) clock))
+              ((symbol-function 'accept-process-output)
+               (lambda (proc timeout &rest _)
+                 ;; A nil process is every process.
+                 (should-not proc)
+                 (should (< (cl-incf n) 20))
+                 (push (round (* 1000 timeout)) timeouts)
+                 (pcase-let ((`(,elapsed . ,output) (funcall step n)))
+                   (setq clock (+ clock (or elapsed (+ timeout 1e-6))))
+                   output)))
+              ((symbol-function 'ghostel--redraw-now)
+               (lambda (_buf) (setq ghostel--redraw-timer nil))))
+      (evil-ghostel--sync-render)
+      (nreverse timeouts))))
+
+(ert-deftest evil-ghostel-test-sync-render-bridged-terminal ()
+  "In a bridged terminal `sync-render' waits for a 50 ms pause in its redraws.
+Another process's output restarts the pause only before the first redraw."
+  (evil-ghostel-test--with-input-fixture "$ " "hello"
+    (should (equal '(50 50 50 30)
+                   (evil-ghostel-test--bridged-sync-timeouts
+                    (lambda (n)
+                      (pcase n
+                        (1 '(0.02 . t))
+                        (2 (setq ghostel--cursor-pos (cons 0 0)) '(0.01 . t))
+                        (3 '(0.02 . t)))))))))
+
+(ert-deftest evil-ghostel-test-sync-render-bridged-terminal-scheduled-redraw ()
+  "A redraw scheduled during the wait restarts the pause and is flushed.
+Re-arming its timer does not restart the pause."
+  (evil-ghostel-test--with-input-fixture "$ " "hello"
+    (let ((ghostel--redraw-timer nil))
+      (should (equal '(50 50 40)
+                     (evil-ghostel-test--bridged-sync-timeouts
+                      (lambda (n)
+                        (pcase n
+                          (1 (setq ghostel--redraw-timer 'first) '(0.01 . t))
+                          (2 (setq ghostel--redraw-timer 'second) '(0.01 . t)))))))
+      (should-not ghostel--redraw-timer))))
+
+(ert-deftest evil-ghostel-test-sync-render-bridged-terminal-respects-cap ()
+  "A bridged terminal that keeps redrawing ends the wait at the cap."
+  (evil-ghostel-test--with-input-fixture "$ " "hello"
+    (let ((evil-ghostel-sync-render-max-iterations 2))
+      (should (equal '(50 50 40 10)
+                     (evil-ghostel-test--bridged-sync-timeouts
+                      (lambda (_n)
+                        (setq ghostel--cursor-pos (cons 0 0))
+                        '(0.03 . t))))))))
 
 (ert-deftest evil-ghostel-test-sync-render-drain-loop-respects-cap ()
   "`sync-render' caps the drain loop at `*-max-iterations'.

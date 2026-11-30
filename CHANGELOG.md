@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- evil-ghostel: the editing operators and insert-state Ctrl keys drive the
+  shell in a bridged terminal, such as a rexel or ghostel-tmux buffer.
+
 ## [0.68.0] — 2026-11-30
 
 ### Changed

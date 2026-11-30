@@ -1,0 +1,86 @@
+{
+  "name": "bridged-evil-ghostel",
+  "comment": "evil-ghostel in a bridged terminal: a ghostel-make-terminal buffer with no process of its own, fed by an interactive zsh on a separate Emacs PTY. Normal-state editing drives the zsh line editor through the terminal's :send function, with the shell's output as the oracle. Groups: liveness at a prompt, cw, cb (the cursor must be read after the echo arrives), dw and dot repeat, x, i from mid-line, A, p, an insert-state Ctrl key, and the buffer after ghostel-end-terminal. Every group starts in insert state at an empty prompt and uses its own marker text. Use --keep-going so every group reports.",
+  "defaults": {
+    "timeout": 15
+  },
+  "session": {
+    "ui": "tty",
+    "size": "120x40",
+    "config": "minimal",
+    "load": ["../lib/bridged-setup.el"]
+  },
+  "steps": [
+    {"eval": "(bridged-start)"},
+    {"wait": "idle", "min_idle": 1.0, "timeout": 15.0},
+    {"type": "PROMPT='> '; RPROMPT=''"},
+    {"keys": "RET"},
+    {"wait": "idle", "min_idle": 0.5, "timeout": 5.0},
+
+    {"group": "live", "comment": "with no process of its own, the buffer counts as live at a prompt"},
+    {"assert": {"eval": "(and (null ghostel--process) (evil-ghostel--terminal-live-p) (evil-ghostel--prompt-active-p) (eq evil-state 'insert))"}},
+
+    {"group": "cw", "comment": "cw replaces the word under point"},
+    {"type": "echo DEL m1ok"},
+    {"keys": "<escape> ^ w c w"},
+    {"type": "x"},
+    {"keys": "<escape> A"},
+    {"keys": "RET"},
+    {"wait": "text", "pattern": "^x m1ok$", "timeout": 8.0},
+
+    {"group": "cb", "comment": "cb on the last word deletes the word before it; the cursor is read after the echo arrives"},
+    {"type": "echo m2 bar baz"},
+    {"keys": "<escape> ^ w w w c b"},
+    {"type": "Q"},
+    {"keys": "<escape> A"},
+    {"keys": "RET"},
+    {"wait": "text", "pattern": "^m2 Qbaz$", "timeout": 8.0},
+
+    {"group": "dw-dot", "comment": "dw then . deletes two words"},
+    {"type": "echo DEL DEL m3ok"},
+    {"keys": "<escape> ^ w d w ."},
+    {"keys": "A"},
+    {"keys": "RET"},
+    {"wait": "text", "pattern": "^m3ok$", "timeout": 8.0},
+
+    {"group": "x", "comment": "x deletes the character under point"},
+    {"type": "echo Xm4ok"},
+    {"keys": "<escape> ^ w x A"},
+    {"keys": "RET"},
+    {"wait": "text", "pattern": "^m4ok$", "timeout": 8.0},
+
+    {"group": "i-mid", "comment": "i with point moved mid-line inserts there"},
+    {"type": "echo m5ok"},
+    {"keys": "<escape> ^ w l l i"},
+    {"type": "X"},
+    {"keys": "RET"},
+    {"wait": "text", "pattern": "^m5Xok$", "timeout": 8.0},
+
+    {"group": "A", "comment": "A from the start of the input appends at the end"},
+    {"type": "echo m6"},
+    {"keys": "<escape> ^ A"},
+    {"type": "ok"},
+    {"keys": "RET"},
+    {"wait": "text", "pattern": "^m6ok$", "timeout": 8.0},
+
+    {"group": "p", "comment": "x then p after the last character pastes the deleted character"},
+    {"type": "echo ZYm7"},
+    {"keys": "<escape> ^ w x $ p A"},
+    {"keys": "RET"},
+    {"wait": "text", "pattern": "^Ym7Z$", "timeout": 8.0},
+
+    {"group": "C-a", "comment": "insert-state C-a reaches the shell's line editor"},
+    {"type": "m8ok"},
+    {"keys": "C-a"},
+    {"type": "echo "},
+    {"keys": "RET"},
+    {"wait": "text", "pattern": "^m8ok$", "timeout": 8.0},
+
+    {"group": "ended", "comment": "after ghostel-end-terminal the buffer no longer counts as live and motion and insert-entry keys signal no error"},
+    {"eval": "(ghostel-end-terminal)"},
+    {"assert": {"eval": "(not (evil-ghostel--terminal-live-p))"}},
+    {"keys": "<escape>"},
+    {"keys": "w b 0 $ A <escape>"},
+    {"assert": {"eval": "(and (eq evil-state 'normal) (not (evil-ghostel--terminal-live-p)))"}}
+  ]
+}

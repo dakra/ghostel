@@ -58,6 +58,9 @@ the parallel bash/zsh/fish/python3 sessions from the evil-ghostel rewrite
 - `matrix/line-suggestion-ghostel.json` / `matrix/line-suggestion-evil-ghostel.json` —
   line mode hiding an app-drawn autosuggestion, and evil operators editing only the input
   next to it; see the line-suggestion section below.
+- `lib/bridged-setup.el` / `matrix/bridged-evil-ghostel.json` -- evil-ghostel in a bridged
+  terminal (`ghostel-make-terminal`, no process of its own) fed by a zsh on a separate Emacs
+  PTY; see the bridged-terminal section below.
 
 ## Running (elate 0.11.0+)
 
@@ -391,6 +394,29 @@ for s in motions yank escape modes; do
   to PTY-routed editing), `cursor-shape` (evil's cursor vs DECSCUSR), `mode-toggle`/
   `mode-toggle-resume` (mode off and on in a live buffer), `dead-shell` (keys after the
   shell exits signal nothing and write nothing), `two-buffers`.
+
+## Bridged-terminal suite (evil-ghostel, TTY 120x40, zsh)
+
+`lib/bridged-setup.el` loads `lib/evil-ghostel-setup.el` and defines `bridged-start`, which
+runs an interactive `zsh -f` on an Emacs PTY (`stty onlcr` first) and bridges it into a
+`ghostel-make-terminal` buffer: the zsh's output goes to `ghostel-write-output`, typed bytes
+go back through `:send`. `ghostel--process` stays nil. `matrix/bridged-evil-ghostel.json`
+edits the command line in normal state with the shell's output as the oracle. Every group
+starts in insert state at an empty prompt and uses its own marker text.
+
+```sh
+elate run --keep-going --format json test/elate/matrix/bridged-evil-ghostel.json
+```
+
+- `live` -- `evil-ghostel--terminal-live-p` and `evil-ghostel--prompt-active-p` are true at
+  a prompt.
+- `cw`, `dw-dot` (`dw` then `.`), `x`, `i-mid` (`i` after moving point mid-line), `A`, `p`
+  -- the edit lands in the executed command.
+- `cb` -- `c b` on the last word replaces the word before it (`echo m2 Qbaz`); the cursor
+  is read after the echo arrives.
+- `C-a` -- an insert-state Ctrl key reaches the shell's line editor.
+- `ended` -- after `ghostel-end-terminal` the buffer is not live, and `w b 0 $ A ESC`
+  signal no error.
 
 ## Known xfails (flagged, not fixed — confirmed live on elate 0.11.0)
 

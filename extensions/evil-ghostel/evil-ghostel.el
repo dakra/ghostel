@@ -5,7 +5,7 @@
 ;; Author: Daniel Kraus <daniel@kraus.my>
 ;; URL: https://github.com/dakra/ghostel
 ;; Version: 0.68.0
-;; Package-Requires: ((emacs "28.1") (evil "1.0") (ghostel "0.64.0"))
+;; Package-Requires: ((emacs "28.1") (evil "1.0") (ghostel "0.65.0"))
 ;; SPDX-License-Identifier: GPL-3.0-or-later
 
 ;; This file is NOT part of GNU Emacs.
@@ -85,8 +85,8 @@ buffer with \\[evil-ghostel-toggle-send-escape]."
                  (const :tag "Always to evil" evil)))
 
 (defcustom evil-ghostel-sync-render-max-iterations 10
-  "Iteration cap for waiting on terminal output to settle.
-Each iteration waits up to 50 ms, bounding the total wait at ~500 ms."
+  "Cap, in 50 ms steps, on the wait for terminal output to settle.
+The default bounds the wait at ~500 ms."
   :type 'integer)
 
 (defvar evil-ghostel-syntax-table (make-syntax-table ghostel-mode-syntax-table)
@@ -144,7 +144,7 @@ running `evil-*'."
 Gates raw passthrough keys (Ctrl, Delete) a TUI still wants."
   (and evil-ghostel-mode
        ghostel--term
-       ghostel--process (process-live-p ghostel--process)
+       (or ghostel--pty-out-function (process-live-p ghostel--process))
        (eq ghostel--input-mode 'semi-char)))
 
 (defun evil-ghostel--line-mode-active-p ()
@@ -429,14 +429,34 @@ without reaching the read-only text around it."
 ;; over the PTY.  Only meaningful in semi-char input mode.
 
 (defun evil-ghostel--sync-render ()
-  "Drain pending PTY output so cursor state reflects the latest echo.
-Loops `accept-process-output' (capped by
+  "Drain pending terminal output so cursor state reflects the latest echo.
+Waits until the output pauses for 50 ms (capped by
 `evil-ghostel-sync-render-max-iterations'), then flushes any deferred redraw."
-  (when ghostel--process
-    (let ((iter 0))
-      (while (and (< iter evil-ghostel-sync-render-max-iterations)
-                  (accept-process-output ghostel--process 0.05 nil t))
-        (setq iter (1+ iter))))
+  (when (or ghostel--process ghostel--pty-out-function)
+    (if ghostel--process
+        (let ((iter 0))
+          (while (and (< iter evil-ghostel-sync-render-max-iterations)
+                      (accept-process-output ghostel--process 0.05 nil t))
+            (setq iter (1+ iter))))
+      ;; A bridged terminal's output arrives on a process of its client, so
+      ;; the wait is on every process.  A redraw, run or scheduled, marks
+      ;; output of this terminal; until the first one, any output does.
+      (let* ((now (float-time))
+             (end (+ now (* 0.05 evil-ghostel-sync-render-max-iterations)))
+             (quiet (+ now 0.05))
+             (pos ghostel--cursor-pos)
+             (timer ghostel--redraw-timer)
+             seen)
+        (while (< (setq now (float-time)) (min quiet end))
+          (let* ((output (accept-process-output
+                          nil (- (min quiet end) now) nil t))
+                 (redrawn (or (not (eq pos ghostel--cursor-pos))
+                              (and ghostel--redraw-timer (not timer)))))
+            (setq pos ghostel--cursor-pos
+                  timer ghostel--redraw-timer
+                  seen (or seen redrawn))
+            (when (or redrawn (and output (not seen)))
+              (setq quiet (+ (float-time) 0.05)))))))
     (when ghostel--redraw-timer
       (ghostel--redraw-now (current-buffer)))))
 
