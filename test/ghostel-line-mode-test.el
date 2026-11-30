@@ -1141,7 +1141,9 @@ a duplicated line."
       (kill-buffer buf))))
 
 (ert-deftest ghostel-test-line-mode-history ()
-  "Line mode \\`M-p' / \\`M-n' cycle through the history ring."
+  "Line mode \\`M-p' / \\`M-n' cycle through the history ring.
+The input composed before browsing comes back past the newest entry,
+and \\`M-n' outside of browsing leaves it alone."
   (let ((buf (generate-new-buffer " *ghostel-test-line-history*")))
     (unwind-protect
         (with-current-buffer buf
@@ -1157,6 +1159,9 @@ a duplicated line."
                       ((symbol-function 'ghostel--invalidate) #'ignore))
               (ghostel-line-mode)
               (setq ghostel--line-mode-history '("third" "second" "first"))
+              (ghostel--line-mode-replace-input "draft")
+              (ghostel-line-mode-history-next)
+              (should (equal (ghostel--line-mode-input-text) "draft"))
               (ghostel-line-mode-history-previous)
               (should (equal (ghostel--line-mode-input-text) "third"))
               (ghostel-line-mode-history-previous)
@@ -1167,6 +1172,11 @@ a duplicated line."
               (should (equal (ghostel--line-mode-input-text) "second"))
               (ghostel-line-mode-history-next)
               (should (equal (ghostel--line-mode-input-text) "third"))
+              (ghostel-line-mode-history-next)
+              (should (equal (ghostel--line-mode-input-text) "draft"))
+              ;; Browsing again from an emptied input restores that.
+              (ghostel--line-mode-replace-input "")
+              (ghostel-line-mode-history-previous)
               (ghostel-line-mode-history-next)
               (should (equal (ghostel--line-mode-input-text) "")))))
       (kill-buffer buf))))

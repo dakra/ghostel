@@ -147,6 +147,9 @@ Most recent first.")
   "Current index into `ghostel--line-mode-history' while browsing history.
 Nil when not browsing.")
 
+(defvar-local ghostel--line-mode-history-draft nil
+  "Input that was being composed when history browsing started.")
+
 (defvar-local ghostel--line-mode-saved-cursor-type nil
   "Saved `cursor-type' from before line mode entry, as a singleton list.
 A list (VALUE) when saved, nil when not — distinguishes \"not
@@ -930,26 +933,29 @@ Stays in line mode for the next prompt."
       (goto-char (marker-position ghostel--line-input-end)))))
 
 (defun ghostel-line-mode-history-previous ()
-  "Replace the input with the previous entry from history."
+  "Replace the input with the previous entry from history.
+The input being composed is kept for `ghostel-line-mode-history-next'."
   (interactive)
   (when ghostel--line-mode-history
     (let* ((len (length ghostel--line-mode-history))
            (idx (if ghostel--line-mode-history-index
                     (min (1- len) (1+ ghostel--line-mode-history-index))
+                  (setq ghostel--line-mode-history-draft
+                        (ghostel--line-mode-input-text))
                   0)))
       (setq ghostel--line-mode-history-index idx)
       (ghostel--line-mode-replace-input
        (nth idx ghostel--line-mode-history)))))
 
 (defun ghostel-line-mode-history-next ()
-  "Replace the input with the next entry from history."
+  "Replace the input with the next entry from history.
+Past the newest entry, restore the input that was being composed."
   (interactive)
   (cond
-   ((null ghostel--line-mode-history-index)
-    (ghostel--line-mode-replace-input ""))
+   ((null ghostel--line-mode-history-index))
    ((zerop ghostel--line-mode-history-index)
     (setq ghostel--line-mode-history-index nil)
-    (ghostel--line-mode-replace-input ""))
+    (ghostel--line-mode-replace-input ghostel--line-mode-history-draft))
    (t
     (setq ghostel--line-mode-history-index
           (1- ghostel--line-mode-history-index))
