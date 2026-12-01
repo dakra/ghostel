@@ -178,10 +178,11 @@ An END-LINE also marks the lines from LINE to END-LINE as the region."
 
 (defun ghostel--open-link (url)
   "Open URL by scheme.
-`fileref:' and `file://' open in another window, a fileref at its line
-and column, a file URI at its `#23', `#L23', `#L23C5' or `#L23-L42'
-fragment, marking a line range.  A file URI opens even when the file does not
-exist.  A bare path[:LINE[:COL]] resolves against `default-directory'.
+`fileref:' and `file://' open in another window, a fileref at its line and
+column, a file URI at its `#23', `#L23', `#L23C5' or `#L23-L42' fragment,
+marking a line range.  A file URI opens even when the file does not exist;
+without a host or with `localhost', it opens on the host of `default-directory'.
+A bare path[:LINE[:COL]] resolves against `default-directory'.
 Anything else goes to `browse-url'."
   (when (stringp url)
     (cond
@@ -194,11 +195,14 @@ Anything else goes to `browse-url'."
              (line (match-string 3 url))
              (col (match-string 4 url))
              (end-line (match-string 5 url))
-             (file (ghostel--file-uri-decode path)))
+             (file (ghostel--file-uri-decode path))
+             (remote (file-remote-p default-directory)))
         (when file
           (find-file-other-window
            (cond ((not (ghostel-local-host-p host))
                   (ghostel--tramp-path host file))
+                 ((and remote (member host '("" "localhost")))
+                  (concat remote file))
                  ((eq system-type 'windows-nt)
                   (ghostel--windows-local-path file))
                  (t file)))

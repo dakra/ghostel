@@ -188,6 +188,15 @@ row.  Navigation should land on the link only once, not on each chunk."
                        (gnu/linux "/tmp/" "file://Remote/tmp/x" "/ssh:remote:/tmp/x")
                        (gnu/linux "/ssh:user@remote:/home/" "file://remote/tmp/x"
                                   "/ssh:user@remote:/tmp/x")
+                       ;; No host, or localhost, is the terminal's host.
+                       (gnu/linux "/ssh:user@remote:/home/" "file:///tmp/x#L3"
+                                  "/ssh:user@remote:/tmp/x")
+                       (gnu/linux "/ssh:user@remote:/home/" "file://localhost/tmp/x"
+                                  "/ssh:user@remote:/tmp/x")
+                       (gnu/linux "/ssh:user@remote:/home/"
+                                  ,(concat "file://" (system-name) "/tmp/x") "/tmp/x")
+                       (windows-nt "/ssh:user@remote:/home/" "file:///tmp/x"
+                                   "/ssh:user@remote:/tmp/x")
                        (windows-nt "/tmp/" "file:///C:/a%20b.txt" "C:/a b.txt")
                        (windows-nt "/tmp/" "file://localhost/d:\\x.txt"
                                    "d:\\x.txt")))
