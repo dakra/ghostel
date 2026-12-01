@@ -572,8 +572,9 @@ Return the \(BEGIN . END) covered, the bounds widened to whole logical lines."
                  (fragments (ghostel--wrap-fragments beg mend)))
             ;; `//' starts a comment or the host half of a URL, not a file;
             ;; this alone keeps a URL's `//host/path' out of the file pass.
-            ;; On Windows it names a share whose lookup can hang Emacs.
-            (unless (string-prefix-p "//" path)
+            ;; On Windows it names a share whose lookup can hang Emacs, and
+            ;; so does `/\', as in the regex `/\r/g'.
+            (unless (string-match-p "\\`/[/\\]" path)
               (if (ghostel--skip-match-p fragments raw active-bounds)
                   ;; Whatever is there stays; it must not count as stranded.
                   (push (cons beg mend) matched)
