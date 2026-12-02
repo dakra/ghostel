@@ -877,6 +877,9 @@ that answers every prompt hands the password to whatever asks.
 - *Asynchronous local PTY output* - local PTY output is parsed by the native
   reader and Emacs is notified only when callbacks or redraws are needed.
 - Cursor position updates even without cell changes.
+- When the same buffer is shown in graphical and terminal frames, Ghostel
+  renders for the most recently selected window. The inactive view shares those
+  metrics until you switch back to it.
 - Theme-aware color palette (syncs with the Emacs theme via =ghostel-sync-theme=).
 - =ghostel-window-padding-balance= places the fractional-row space under
   the grid whenever nothing precedes the first row, e.g. on the alternate

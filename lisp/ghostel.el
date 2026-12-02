@@ -960,6 +960,12 @@ local code should not assume it is signalable unless the process is local.")
 (defvar-local ghostel--pending-redraw nil
   "Non-nil when redraw is needed when buffer is displayed again.")
 
+(defvar-local ghostel--rendered-frame nil
+  "Frame used for the most recent completed redraw.")
+
+(defvar-local ghostel--size-frame nil
+  "Frame used for the most recently requested cell dimensions.")
+
 (defvar-local ghostel--force-next-redraw nil
   "When non-nil, redraw regardless of synchronized output mode.")
 
@@ -4023,7 +4029,8 @@ For `ghostel-mouse-press-or-copy-mode'; called after a frame focus change."
   "Send terminal focus events for every live ghostel buffer.
 Called from `after-focus-change-function', `window-selection-change-functions',
 `window-buffer-change-functions'.  Sends a focus event only when the buffer's
-logical focus state transitions.  Further gates on terminal mode 1004."
+logical focus state transitions.  Further gates on terminal mode 1004.
+Refresh the focused buffer if its render frame changes."
   (dolist (buf (buffer-list))
     (when (buffer-live-p buf)
       (with-current-buffer buf
@@ -4033,6 +4040,12 @@ logical focus state transitions.  Further gates on terminal mode 1004."
                        (ghostel--focus-event ghostel--term focused))
               (setq ghostel--focus-state focused))
             (when focused
+              (when-let* ((ghostel--term)
+                          (window (ghostel--get-render-window buf))
+                          (frame (window-frame window)))
+                (unless (and (eq frame ghostel--rendered-frame)
+                             (eq frame ghostel--size-frame))
+                  (setq ghostel--pending-redraw t)))
               (ghostel-status--acknowledge-seen))))))))
 
 
@@ -4526,12 +4539,20 @@ run the shell on the remote host."
 (defun ghostel--get-render-window (buffer)
   "Return a live window showing BUFFER.
 Used as the reference window for determining graphics properties when
-rendering, such as fonts and glyph sizes.  Prefer graphical windows over
-terminal windows."
-  (let ((wins (ghostel--windows buffer t)))
-    (or (cl-find-if (lambda (w) (display-graphic-p (window-frame w)))
-                    wins)
-        (car wins))))
+rendering, such as fonts and glyph sizes.  When BUFFER is displayed on
+both graphical and terminal frames, use the most recently selected window."
+  (let* ((wins (ghostel--windows buffer t))
+         (graphical (cl-find-if (lambda (w) (display-graphic-p (window-frame w)))
+                                wins)))
+    (if (and graphical
+             (cl-find-if-not (lambda (w) (display-graphic-p (window-frame w)))
+                             wins))
+        (cl-reduce (lambda (recent window)
+                     (if (> (window-use-time window) (window-use-time recent))
+                         window
+                       recent))
+                   wins :initial-value graphical)
+      (or graphical (car wins)))))
 
 (defun ghostel--invalidate ()
   "Trigger a redraw for pending terminal output.
@@ -4914,6 +4935,11 @@ them during synchronized output or when BUFFER has no render window."
                  (ghostel--terminal-live-p)
                  (not (ghostel--maybe-defer-redraw buffer)))
         (when-let* ((render-win (ghostel--get-render-window buffer)))
+          (when-let* ((ghostel--size-frame)
+                       ((not (eq (window-frame render-win) ghostel--size-frame)))
+                       (size (ghostel-terminal-size)))
+            ;; Keep the requested grid size while updating the cell metrics.
+            (ghostel--set-size-with-cell-dims ghostel--term (cdr size) (car size)))
           ;; Pause line mode if alt-screen just turned on.  This must run
           ;; before the snapshot so a pause can take ownership of its input.
           (ghostel--line-mode-pre-redraw)
@@ -4938,7 +4964,8 @@ them during synchronized output or when BUFFER has no render window."
               (when rendered
                 (when (and ghostel--repair-pending ghostel--cursor-char-pos)
                   (goto-char ghostel--cursor-char-pos))
-                (setq ghostel--pending-redraw nil
+                (setq ghostel--rendered-frame (window-frame render-win)
+                      ghostel--pending-redraw nil
                       ghostel--force-next-redraw nil
                       ghostel--repair-pending nil))
               (ghostel--apply-cursor-style)
@@ -5028,7 +5055,8 @@ Native code derives reported pixels and raster density from these metrics."
     (with-selected-window window
       (with-current-buffer buffer
         (ghostel--set-size term rows cols (default-font-width)
-                           (ghostel--cell-height) (ghostel--cell-pixel-scale)))))
+                           (ghostel--cell-height) (ghostel--cell-pixel-scale))))
+    (setq ghostel--size-frame (window-frame window)))
   (setq ghostel--given-size (cons cols rows)))
 
 (define-obsolete-function-alias 'ghostel--desired-size
@@ -5553,6 +5581,8 @@ spawn after initialization.  With BRIDGED non-nil none will be, and
           ghostel--command-running nil
           ghostel--prompt-positions nil
           ghostel--given-size nil
+          ghostel--size-frame nil
+          ghostel--rendered-frame nil
           ghostel--last-foreground nil
           ghostel--shell-comm nil
           ghostel--shell-pgid-cache nil
