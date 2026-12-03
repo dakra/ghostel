@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- A resized terminal sends an in-band size report while the program has
+  mode 2048 on, as Ghostty does.  Neovim enables the mode and then ignores
+  SIGWINCH, so it kept drawing at the size it started with.
 - evil-ghostel: the editing operators and insert-state Ctrl keys drive the
   shell in a bridged terminal, such as a rexel or ghostel-tmux buffer.
 - A `file://` link without a host, or with `localhost`, opens on the remote
