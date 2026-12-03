@@ -8,7 +8,8 @@ const Allocator = std.mem.Allocator;
 
 const emacs = @import("emacs.zig");
 const gt = @import("ghostty-vt");
-const GhostelHandler = @import("handler.zig").GhostelHandler;
+const handler = @import("handler.zig");
+const GhostelHandler = handler.GhostelHandler;
 const Renderer = @import("Renderer.zig");
 const RecursiveMutex = @import("RecursiveMutex.zig");
 const input = @import("input.zig");
@@ -102,6 +103,7 @@ pub fn redraw(self: *Self, force_full: bool, force_sync: bool) !bool {
     const env = emacs.current_env orelse return false;
     const pre_size = .{ self.terminal.cols, self.terminal.rows };
     if (!try self.renderer.redraw(env, force_full, force_sync)) return false;
+    const resized = !std.meta.eql(pre_size, .{ self.terminal.cols, self.terminal.rows });
 
     if (self.process) |proc| {
         const size = self.winSize();
@@ -109,12 +111,20 @@ pub fn redraw(self: *Self, force_full: bool, force_sync: bool) !bool {
             try proc.resizePty(size);
             self.pty_size = size;
         }
-    } else if (!std.meta.eql(pre_size, .{ self.terminal.cols, self.terminal.rows })) {
+    } else if (resized) {
         // Emacs-owned PTYs carry no pixel geometry.
         const process = env.symbolValue("ghostel--process");
         if (env.isNotNil(process)) {
             _ = env.f("set-process-window-size", .{ process, self.terminal.rows, self.terminal.cols });
         }
+    }
+
+    // Programs with mode 2048 on, such as Neovim, ignore SIGWINCH.
+    if (resized and self.terminal.modes.get(.in_band_size_reports)) {
+        var buf: [64]u8 = undefined;
+        var writer = std.Io.Writer.fixed(&buf);
+        try gt.size_report.encode(&writer, .mode_2048, handler.reportedSize(&self.terminal));
+        try self.ptyWrite(writer.buffered());
     }
     return true;
 }

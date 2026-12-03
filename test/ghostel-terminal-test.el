@@ -225,6 +225,41 @@ has been rendered."
       (should (equal "\e[6;23;9t\e[4;575;720t\e[8;25;80t"
                      (apply #'concat (nreverse replies)))))))
 
+(ert-deftest ghostel-test-in-band-size-report-on-resize ()
+  "A committed resize sends an in-band size report while mode 2048 is on.
+Neovim enables the mode and then ignores SIGWINCH."
+  :tags '(native)
+  (let ((buf (generate-new-buffer " *ghostel-test-in-band-resize*")))
+    (unwind-protect
+        (with-current-buffer buf
+          (set-window-buffer (selected-window) buf)
+          (ghostel-mode)
+          (setq ghostel--term (ghostel--new 6 80 100))
+          (let ((ghostel--process 'fake-process)
+                (replies nil))
+            (cl-letf (((symbol-function 'process-send-string)
+                       (lambda (_process string) (push string replies)))
+                      ((symbol-function 'set-process-window-size) #'ignore))
+              (ghostel--set-size ghostel--term 6 80 9 23)
+              (ghostel-test--redraw ghostel--term t)
+              (ghostel--write-vt ghostel--term "\e[?2048h")
+              (should (equal "\e[48;6;80;138;720t"
+                             (apply #'concat (nreverse replies))))
+              (setq replies nil)
+              (ghostel--set-size ghostel--term 4 40 9 23)
+              (should-not replies)
+              (ghostel-test--redraw ghostel--term t)
+              (should (equal "\e[48;4;40;92;360t"
+                             (apply #'concat (nreverse replies))))
+              (setq replies nil)
+              (ghostel-test--redraw ghostel--term t)
+              (should-not replies)
+              (ghostel--write-vt ghostel--term "\e[?2048l")
+              (ghostel--set-size ghostel--term 6 80 9 23)
+              (ghostel-test--redraw ghostel--term t)
+              (should-not replies))))
+      (kill-buffer buf))))
+
 (defun ghostel-test--mouse-presses (modes cells &optional cell-size)
   "Return the concatenated reports for left presses at CELLS.
 CELLS is a list of (COL . ROW).  MODES is written first to an 80x25
