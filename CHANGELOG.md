@@ -13,6 +13,9 @@ All notable changes to this project will be documented in this file.
   that neither shell integration nor `ghostel-prompt-regexp` recognizes,
   such as tcsh's `[user@host dir] `.  The README shows how to add OSC 133
   prompt markers to tcsh.
+- A resized terminal sends an in-band size report while the program has
+  mode 2048 on, as Ghostty does.  Neovim enables the mode and then ignores
+  SIGWINCH, so it kept drawing at the size it started with.
 - Dropped and pasted files, and the `cd` of a bookmark jump, are quoted for
   the terminal's shell instead of Emacs's own, so PowerShell, cmd.exe and
   Nushell read names with spaces and special characters.

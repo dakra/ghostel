@@ -8,7 +8,8 @@ const Allocator = std.mem.Allocator;
 
 const emacs = @import("emacs.zig");
 const gt = @import("ghostty-vt");
-const GhostelHandler = @import("handler.zig").GhostelHandler;
+const handler = @import("handler.zig");
+const GhostelHandler = handler.GhostelHandler;
 const Renderer = @import("Renderer.zig");
 const RecursiveMutex = @import("RecursiveMutex.zig");
 const input = @import("input.zig");
@@ -96,25 +97,44 @@ pub fn destroy(self: *Self) void {
 }
 
 pub fn redraw(self: *Self, force_full: bool, force_sync: bool) !bool {
-    try self.lock();
-    defer self.unlock();
-
     const env = emacs.current_env orelse return false;
-    const pre_size = .{ self.terminal.cols, self.terminal.rows };
-    if (!try self.renderer.redraw(env, force_full, force_sync)) return false;
+    const report: ?gt.size_report.Size = blk: {
+        try self.lock();
+        defer self.unlock();
 
-    if (self.process) |proc| {
-        const size = self.winSize();
-        if (!std.meta.eql(size, self.pty_size)) {
-            try proc.resizePty(size);
-            self.pty_size = size;
+        // The renderer's size adds the cell size, which a font change alters alone.
+        const pre_size = .{ self.terminal.cols, self.terminal.rows, self.renderer.size };
+        if (!try self.renderer.redraw(env, force_full, force_sync)) return false;
+        const resized = !std.meta.eql(pre_size, .{ self.terminal.cols, self.terminal.rows, self.renderer.size });
+
+        if (self.process) |proc| {
+            const size = self.winSize();
+            if (!std.meta.eql(size, self.pty_size)) {
+                try proc.resizePty(size);
+                self.pty_size = size;
+            }
+        } else if (resized) {
+            // Emacs-owned PTYs carry no pixel geometry.
+            const process = env.symbolValue("ghostel--process");
+            if (env.isNotNil(process)) {
+                _ = env.f("set-process-window-size", .{ process, self.terminal.rows, self.terminal.cols });
+            }
         }
-    } else if (!std.meta.eql(pre_size, .{ self.terminal.cols, self.terminal.rows })) {
-        // Emacs-owned PTYs carry no pixel geometry.
-        const process = env.symbolValue("ghostel--process");
-        if (env.isNotNil(process)) {
-            _ = env.f("set-process-window-size", .{ process, self.terminal.rows, self.terminal.cols });
-        }
+
+        // Programs with mode 2048 on, such as Neovim, ignore SIGWINCH.
+        break :blk if (resized and self.terminal.modes.get(.in_band_size_reports))
+            handler.reportedSize(&self.terminal)
+        else
+            null;
+    };
+
+    // Written outside the lock: a full PTY must not stall the reader thread.
+    // Best effort: the next resize reports again.
+    if (report) |size| {
+        var buf: [64]u8 = undefined;
+        var writer = std.Io.Writer.fixed(&buf);
+        try gt.size_report.encode(&writer, .mode_2048, size);
+        self.ptyWrite(writer.buffered()) catch {};
     }
     return true;
 }
