@@ -133,6 +133,27 @@ SPEC is (BUFFER TERM ANCHORED-WINDOW HISTORY-WINDOW)."
      (should (= history-point-before (window-point history)))
      (should-not (ghostel-test-scroll--bottom-visible-p history)))))
 
+(ert-deftest ghostel-test-redraw-resets-hscroll-when-terminal-fits ()
+  "New output scrolls a following window back to column 0.
+A terminal wider than the window keeps its horizontal scroll."
+  :tags '(native)
+  (ghostel-test-scroll--with-buffer (buf term 10 40 200)
+    (let ((win (selected-window)))
+      (ghostel-test-scroll--write-lines term "scroll" 30)
+      (ghostel--redraw term t)
+      (ghostel-test-scroll--anchor-window win)
+      (set-window-hscroll win 5)
+      (ghostel--write-vt term "fits\r\n")
+      (ghostel--redraw-now buf)
+      (should (= 0 (window-hscroll win)))
+      (ghostel--set-size term 10 (+ 10 (window-max-chars-per-line win)))
+      (setq ghostel--force-next-redraw t)
+      (ghostel--redraw-now buf)
+      (set-window-hscroll win 5)
+      (ghostel--write-vt term "wider\r\n")
+      (ghostel--redraw-now buf)
+      (should (= 5 (window-hscroll win))))))
+
 (ert-deftest ghostel-test-resize-preserves-window-anchor-states ()
   "Resize keeps anchored windows at bottom and history windows untouched."
   :tags '(native)

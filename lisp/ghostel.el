@@ -4861,6 +4861,11 @@ line mode keeps the user's point."
                           (nth 1 anchor))))
           (set-window-start window start)
           (ghostel--set-window-vscroll window vscroll t t)
+          ;; Only a terminal wider than WINDOW has columns to scroll to.
+          (when (and (> (window-hscroll window) 0)
+                     ghostel--term-cols
+                     (<= ghostel--term-cols (window-max-chars-per-line window)))
+            (set-window-hscroll window 0))
           (unless (car veto)
             (set-window-point window (if (eq ghostel--input-mode 'line)
                                          orig
