@@ -14,7 +14,7 @@ jobs:
         with: { python-version: '3.10' }
       - name: Install
         run: |
-          sudo apt-get install emacs && emacs --version
+          sudo apt-get update && sudo apt-get install emacs && emacs --version
           git clone https://github.com/riscy/melpazoid.git ~/melpazoid
       - name: Run
         env:
@@ -50,7 +50,7 @@ jobs:
         with: { python-version: '3.10' }
       - name: Install
         run: |
-          sudo apt-get install emacs && emacs --version
+          sudo apt-get update && sudo apt-get install emacs && emacs --version
           git clone https://github.com/riscy/melpazoid.git ~/melpazoid
       - name: Install dependencies
         run: |
@@ -77,7 +77,7 @@ jobs:
         with: { python-version: '3.10' }
       - name: Install
         run: |
-          sudo apt-get install emacs && emacs --version
+          sudo apt-get update && sudo apt-get install emacs && emacs --version
           git clone https://github.com/riscy/melpazoid.git ~/melpazoid
       - name: Install dependencies
         run: |
