@@ -46,8 +46,6 @@
 (require 'evil)
 (require 'ghostel)
 
-(declare-function ghostel--alt-screen-p "ghostel-module")
-
 (defvar evil-ghostel-mode)
 
 
@@ -166,7 +164,7 @@ and `ghostel--line-input-end', so evil's operators apply directly."
 (defun evil-ghostel--reset-cursor-point ()
   "Move Emacs point to the terminal cursor."
   (cond
-   (ghostel--cursor-char-pos (goto-char ghostel--cursor-char-pos))
+   ((ghostel-cursor-point) (goto-char (ghostel-cursor-point)))
    ((and ghostel--term ghostel--term-rows ghostel--cursor-pos)
     (goto-char (point-min))
     (forward-line (+ (evil-ghostel--scrollback-lines) (cdr ghostel--cursor-pos)))
@@ -186,9 +184,9 @@ No window showing the buffer counts as following."
 
 (defun evil-ghostel--cursor-bol ()
   "Return the start of the terminal cursor's line, or nil."
-  (when ghostel--cursor-char-pos
+  (when (ghostel-cursor-point)
     (save-excursion
-      (goto-char ghostel--cursor-char-pos)
+      (goto-char (ghostel-cursor-point))
       (line-beginning-position))))
 
 ;; Redraw: preserve Evil point/visual semantics.  Point follows the
@@ -203,7 +201,7 @@ No window showing the buffer counts as following."
 ORIG-FN is the advised function (TERM, FULL, FORCE-SYNC).  Skipped in
 alt-screen and when the native renderer defers synchronized output."
   (if (and evil-ghostel-mode
-           (not (ghostel--alt-screen-p term)))
+           (not (ghostel-alt-screen-p)))
       (let* ((visual-p (eq evil-state 'visual))
              ;; Sampled pre-render (window check included): only then does
              ;; point on or below the cursor's row mean the user has not
@@ -215,7 +213,7 @@ alt-screen and when the native renderer defers synchronized output."
                           cursor-bol
                           (>= (point) cursor-bol)
                           (evil-ghostel--following-window-p)))
-             (tracked (and riding (= (point) ghostel--cursor-char-pos)))
+             (tracked (and riding (= (point) (ghostel-cursor-point))))
              (saved-rows (and riding (not tracked)
                               (count-lines cursor-bol (line-beginning-position))))
              (saved-col (and saved-rows (current-column)))
@@ -228,13 +226,13 @@ alt-screen and when the native renderer defers synchronized output."
           (cond
            ;; Exact target; column geometry can diverge on wide glyphs.
            (tracked
-            (when ghostel--cursor-char-pos
-              (goto-char ghostel--cursor-char-pos)))
+            (when (ghostel-cursor-point)
+              (goto-char (ghostel-cursor-point))))
            ;; Roamed on or below the cursor's row: keep the row offset and
            ;; the column.
            (saved-col
-            (when ghostel--cursor-char-pos
-              (goto-char ghostel--cursor-char-pos)
+            (when (ghostel-cursor-point)
+              (goto-char (ghostel-cursor-point))
               (forward-line saved-rows)
               ;; The buffer ends in an empty line below the last row.
               (when (and (eobp) (bolp))
@@ -268,8 +266,8 @@ on or below it.  Returns nil when FORCE."
   (and (not force)
        (evil-ghostel--prompt-active-p)
        (memq evil-state '(normal visual operator motion))
-       ghostel--cursor-char-pos
-       (/= (point) ghostel--cursor-char-pos)
+       (ghostel-cursor-point)
+       (/= (point) (ghostel-cursor-point))
        (if (< (point) (evil-ghostel--cursor-bol)) t 'keep-point)))
 
 ;; Cursor style: let evil control cursor shape
@@ -356,16 +354,16 @@ see `ghostel--suggestion-p'."
   "Return the position just after typed input on the cursor row, or nil.
 Prefers the first `ghostel-input' region (OSC 133), else end-of-line minus
 padding; a trailing autosuggestion is excluded (boundary at the cursor)."
-  (when ghostel--cursor-char-pos
+  (when (ghostel-cursor-point)
     (save-excursion
-      (goto-char ghostel--cursor-char-pos)
+      (goto-char (ghostel-cursor-point))
       (let* ((bol (line-beginning-position))
              (eol (line-end-position))
              (region-start (text-property-any bol eol 'ghostel-input t))
              (region-end (and region-start
                               (next-single-property-change
                                region-start 'ghostel-input nil eol)))
-             (cursor ghostel--cursor-char-pos))
+             (cursor (ghostel-cursor-point)))
         (cond
          ((and region-end (< cursor region-end)
                (evil-ghostel--suggestion-p cursor region-end))
@@ -385,13 +383,13 @@ Unlike `ghostel-input-start-point', returns nil (not the cursor) when no
 prompt is recognized, so an operator's BEG stays unclamped rather than
 collapsing the range — vterm's behaviour for shells without prompt tracking."
   (let ((s (ghostel-input-start-point)))
-    (and s ghostel--cursor-char-pos (< s ghostel--cursor-char-pos) s)))
+    (and s (ghostel-cursor-point) (< s (ghostel-cursor-point)) s)))
 
 (defun evil-ghostel--cursor-left-limit ()
   "Return the input start the terminal cursor cannot move left of, or nil.
 A prompt ending at the cursor counts only when `ghostel-prompt-regexp' ends
 there too: a shell that sends OSC 133 A without B marks typed text as prompt."
-  (when-let* ((cursor ghostel--cursor-char-pos)
+  (when-let* ((cursor (ghostel-cursor-point))
               (start (ghostel--cursor-row-input-start))
               ((or (< start cursor)
                    (eql cursor (ghostel--regex-prompt-end cursor)))))
@@ -471,16 +469,16 @@ Both ends of the horizontal move are measured in buffer columns, so a
 cell the renderer hides under an oversized glyph counts the same for
 the cursor and the target."
   (when (and ghostel--term ghostel--cursor-pos)
-    (let* ((start-col (if ghostel--cursor-char-pos
-                          (save-excursion (goto-char ghostel--cursor-char-pos)
+    (let* ((start-col (if (ghostel-cursor-point)
+                          (save-excursion (goto-char (ghostel-cursor-point))
                                           (current-column))
                         (car ghostel--cursor-pos)))
            (start-row-vp (cdr ghostel--cursor-pos))
            (target-row-vp (or (ghostel--viewport-row-at pos) start-row-vp))
            (dy (- target-row-vp start-row-vp)))
       ;; The shell cannot move left into the prompt.
-      (when (and (zerop dy) ghostel--cursor-char-pos)
-        (if (> pos ghostel--cursor-char-pos)
+      (when (and (zerop dy) (ghostel-cursor-point))
+        (if (> pos (ghostel-cursor-point))
             (setq pos (min pos (or (evil-ghostel--input-end) pos)))
           (when-let* ((start (evil-ghostel--cursor-left-limit)))
             (setq pos (max pos start)))))
