@@ -89,14 +89,23 @@ Avoid unbounded backtracking: the scan covers every changed region."
 A balanced `(...)' group is part of the URL, so a trailing `)' closing
 one is kept while an unbalanced one, as in `(see https://x)', is not.")
 
+(defconst ghostel--file-colon-location-regex
+  ":\\([0-9]+\\)\\(?::\\([0-9]+\\)\\)?\\'"
+  "Match a trailing `:LINE[:COL]' location (groups 1-2).")
+
 (defconst ghostel--fileref-regex
-  "\\`fileref:\\(.*?\\)\\(?::\\([0-9]+\\)\\(?::\\([0-9]+\\)\\)?\\)?\\'"
+  (concat "\\`fileref:\\(.*?\\)"
+          "\\(?:" ghostel--file-colon-location-regex "\\)?\\'")
   "Match a `fileref:' URI into path (group 1), line (2), and column (3).")
+
+(defconst ghostel--file-line-fragment-regex
+  (concat "#L?\\([0-9]+\\)\\(?:C\\([0-9]+\\)\\)?"
+          "\\(?:-L?\\([0-9]+\\)\\(?:C[0-9]+\\)?\\)?\\'")
+  "Match a trailing file line fragment: line, column, end line (groups 1-3).")
 
 (defconst ghostel--file-uri-regex
   (concat "\\`file://\\([^/]*\\)\\(/.*?\\)"
-          "\\(?:#L?\\([0-9]+\\)\\(?:C\\([0-9]+\\)\\)?"
-          "\\(?:-L?\\([0-9]+\\)\\(?:C[0-9]+\\)?\\)?\\)?\\'")
+          "\\(?:" ghostel--file-line-fragment-regex "\\)?\\'")
   "Match a `file://' URI: host, path, line, column, end line (groups 1-5).
 A `#' that does not start a trailing line fragment stays in the path.")
 
@@ -170,11 +179,33 @@ An END-LINE also marks the lines from LINE to END-LINE as the region."
           (push-mark nil t t)))
       (when col (move-to-column (max 0 (1- (string-to-number col))))))))
 
-(defun ghostel--open-file-at (file line col)
-  "Open existing FILE in another window at 1-based digit strings LINE and COL."
+(defun ghostel--open-file-at (file line col &optional end-line)
+  "Open existing FILE in another window at LINE and COL.
+END-LINE optionally marks a line range, as in `ghostel--goto-file-location'."
   (when (file-exists-p file)
     (find-file-other-window file)
-    (ghostel--goto-file-location line col)))
+    (ghostel--goto-file-location line col end-line)))
+
+(defun ghostel--open-bare-file (target)
+  "Open bare OSC 8 file TARGET on the terminal's host.
+Parse any location suffix before percent-decoding the path."
+  (unless (string-empty-p target)
+    (let* ((suffix (or (string-match ghostel--file-line-fragment-regex target 1)
+                       (string-match ghostel--file-colon-location-regex target 1)))
+           (line (and suffix (match-string 1 target)))
+           (col (and suffix (match-string 2 target)))
+           (end-line (and suffix (match-string 3 target)))
+           (file (ghostel--file-uri-decode (substring target 0 suffix))))
+      (when file
+        ;; `expand-file-name' alone resolves an absolute name locally.
+        (let ((remote (file-remote-p default-directory)))
+          (ghostel--open-file-at
+           (expand-file-name
+            (cond ((not (file-name-absolute-p file)) file)
+                  (remote (concat remote file))
+                  ((eq system-type 'windows-nt) (ghostel--windows-local-path file))
+                  (t file)))
+           line col end-line))))))
 
 (defun ghostel--open-link (url)
   "Open URL by scheme.
@@ -182,7 +213,9 @@ An END-LINE also marks the lines from LINE to END-LINE as the region."
 column, a file URI at its `#23', `#L23', `#L23C5' or `#L23-L42' fragment,
 marking a line range.  A file URI opens even when the file does not exist;
 without a host or with `localhost', it opens on the host of `default-directory'.
-A bare path[:LINE[:COL]] resolves against `default-directory'.
+A bare path resolves against `default-directory' and accepts `:LINE[:COL]'
+or the same line fragments as file URIs.  Use `%3A' or `%23' for a literal
+`:' or `#' that would otherwise start a location suffix.
 Anything else goes to `browse-url'."
   (when (stringp url)
     (cond
@@ -210,24 +243,10 @@ Anything else goes to `browse-url'."
      ;; A Windows drive letter is not a scheme, nor is NAME:LINE[:COL].
      ((and (not (file-name-absolute-p url))
            (string-match-p "\\`[[:alpha:]][[:alnum:]+.-]*:" url)
-           (not (string-match-p "\\`[^:/]+:[0-9]+\\(?::[0-9]+\\)?\\'" url)))
+           (not (string-match-p (concat "\\`[^:/]+" ghostel--file-colon-location-regex)
+                                url)))
       (browse-url url))
-     ;; `expand-file-name' alone resolves an absolute name locally.
-     ((when-let* ((decoded (ghostel--file-uri-decode url))
-                  (ref (concat "fileref:" decoded))
-                  ((string-match ghostel--fileref-regex ref)))
-        ;; Match data first: `file-remote-p' runs TRAMP regexes.
-        (let* ((file (match-string 1 ref))
-               (line (match-string 2 ref))
-               (col (match-string 3 ref))
-               (remote (file-remote-p default-directory)))
-          (ghostel--open-file-at
-           (expand-file-name
-            (cond ((not (file-name-absolute-p file)) file)
-                  (remote (concat remote file))
-                  ((eq system-type 'windows-nt) (ghostel--windows-local-path file))
-                  (t file)))
-           line col)))))))
+     (t (ghostel--open-bare-file url)))))
 
 (defun ghostel-open-link-at-click (event)
   "Open the hyperlink at the mouse click EVENT position."

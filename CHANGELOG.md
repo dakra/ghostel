@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- OSC 8 file links without `file://`, such as `src/main.rs#L23`, now
+  open at the specified line, column, or line range. As with `:23`, the
+  suffix is parsed before the path is percent-decoded.
 - evil-ghostel: the editing operators and insert-state Ctrl keys drive the
   shell in a bridged terminal, such as a rexel or ghostel-tmux buffer.
 - A `file://` link without a host, or with `localhost`, opens on the remote
