@@ -397,6 +397,32 @@ CLICK-1 and CLICK-3 are the commands a left and right click should run."
                 (should (equal (eval prefix-form t) " X")))))
         (setq ghostel-eshell-mode original)))))
 
+(ert-deftest ghostel-test-eshell-exec-hook-is-buffer-local ()
+  "The one-shot exec hook is scoped to the invoking Eshell buffer.
+A global entry would also run for a process spawned by another Eshell
+buffer while this command is being set up."
+  (let* ((buffer (generate-new-buffer " *ghostel-test-exec-hook*"))
+         (other (generate-new-buffer " *ghostel-test-exec-hook-other*"))
+         (global-before (default-value 'eshell-exec-hook))
+         seen)
+    (unwind-protect
+        (with-current-buffer buffer
+          (setq default-directory (ghostel-test--temp-directory))
+          (ghostel--eshell-local-mode 1)
+          (cl-letf (((symbol-function 'ghostel--eshell-use-terminal-p)
+                     (lambda () t)))
+            (ghostel--eshell-gather-process-output
+             (lambda (&rest _)
+               (setq seen
+                     (list (local-variable-p 'eshell-exec-hook)
+                           (with-current-buffer other
+                             (local-variable-p 'eshell-exec-hook)))))
+             "true" nil)))
+      (kill-buffer buffer)
+      (kill-buffer other))
+    (should (equal seen '(t nil)))
+    (should (eq (default-value 'eshell-exec-hook) global-before))))
+
 ;;; Native PTY backend
 
 (defconst ghostel-test--eshell-native-script

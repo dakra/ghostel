@@ -734,7 +734,7 @@ attaches the terminal once Eshell has created the process."
            (process-environment (ghostel--eshell-process-environment))
            (hook (lambda (process)
                    (ghostel--eshell-attach-process process size))))
-      (add-hook 'eshell-exec-hook hook 99)
+      (add-hook 'eshell-exec-hook hook 99 t)
       (unwind-protect
           (if (>= emacs-major-version 29)
               ;; Emacs 29+ routes external commands through `make-process'.
@@ -762,7 +762,7 @@ attaches the terminal once Eshell has created the process."
                            (apply original name buffer
                                   (append prefix argv)))))
                 (funcall orig command args))))
-        (remove-hook 'eshell-exec-hook hook)))))
+        (remove-hook 'eshell-exec-hook hook t)))))
 
 (provide 'ghostel-eshell)
 ;;; ghostel-eshell.el ends here
