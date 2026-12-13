@@ -281,6 +281,64 @@ row.  Navigation should land on the link only once, not on each chunk."
               (should-not opened))))
       (delete-directory default-directory t))))
 
+(ert-deftest ghostel-test-open-schemeless-file-fragment ()
+  "A raw line fragment takes precedence; an encoded hash stays literal."
+  (let* ((default-directory (file-name-as-directory
+                             (make-temp-file "ghostel-link-dir-" t)))
+         (file (expand-file-name "report #draft.md"))
+         (literal (concat file "#L4"))
+         opened)
+    (unwind-protect
+        (progn
+          (write-region "" nil file nil 'silent)
+          (write-region "" nil literal nil 'silent)
+          (cl-letf (((symbol-function 'find-file-other-window)
+                     (lambda (path) (setq opened path))))
+            (dolist (case `(("report%20%23draft.md#L3" ,file (3 . 0) nil)
+                            ("report%20%23draft.md#3" ,file (3 . 0) nil)
+                            ("report%20%23draft.md#L2C3-L4" ,file (2 . 2) 5)
+                            ("report%20%23draft.md#L4" ,file (4 . 0) nil)
+                            ("report%20%23draft.md%23L4" ,literal (1 . 0) nil)
+                            ("report%20%23draft.md%23L3" nil (1 . 0) nil)
+                            ("missing.md#L3" nil (1 . 0) nil)))
+              (pcase-let ((`(,target ,path ,pos ,mark-line) case))
+                (with-temp-buffer
+                  (insert "line1\nline2\nline3\nline4\nline5\n")
+                  (goto-char (point-min))
+                  (setq opened nil)
+                  (ghostel--open-link target)
+                  (should (equal opened path))
+                  (should (equal (cons (line-number-at-pos) (current-column)) pos))
+                  (should (equal (and mark-active (line-number-at-pos (mark)))
+                                 mark-line)))))))
+      (delete-directory default-directory t))))
+
+(ert-deftest ghostel-test-open-schemeless-colon-suffix ()
+  "A raw colon suffix takes precedence; an encoded colon stays literal."
+  :tags '(posix)
+  (let* ((default-directory (file-name-as-directory
+                             (make-temp-file "ghostel-link-dir-" t)))
+         (file (expand-file-name "report.md"))
+         (literal (concat file ":2"))
+         opened)
+    (unwind-protect
+        (progn
+          (write-region "" nil file nil 'silent)
+          (write-region "" nil literal nil 'silent)
+          (cl-letf (((symbol-function 'find-file-other-window)
+                     (lambda (path) (setq opened path))))
+            (with-temp-buffer
+              (insert "line1\nline2\nline3\n")
+              (goto-char (point-min))
+              (ghostel--open-link "report.md:2")
+              (should (equal opened file))
+              (should (= (line-number-at-pos) 2))
+              (goto-char (point-min))
+              (ghostel--open-link "report.md%3A2")
+              (should (equal opened literal))
+              (should (= (line-number-at-pos) 1)))))
+      (delete-directory default-directory t))))
+
 (ert-deftest ghostel-test-open-bare-path-remote ()
   "An absolute bare path stays on the terminal's remote host."
   (let ((default-directory "/ssh:user@remote:/home/")
@@ -296,7 +354,7 @@ row.  Navigation should land on the link only once, not on each chunk."
 (ert-deftest ghostel-test-open-link-scheme-browse-url ()
   "Any URI scheme, not only `scheme://', goes to `browse-url'."
   (let ((urls '("mailto:user@example.com" "custom+scheme:report"
-                "https://example.com/" "HTTPS://example.com/"))
+                "https://example.com/" "HTTPS://example.com/#L23"))
         browsed)
     (cl-letf (((symbol-function 'browse-url)
                (lambda (url &rest _) (push url browsed))))
