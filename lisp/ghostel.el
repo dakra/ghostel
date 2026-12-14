@@ -2094,12 +2094,15 @@ parity with `xterm-paste'."
 (defun ghostel--dnd-send-files (files)
   "Send FILES, dropped on or pasted into the terminal, to its program.
 `ghostel--send-files-function' receives them when set.  Otherwise their
-shell-quoted names are pasted, followed by a space."
+names are pasted, quoted for the terminal's shell and followed by a space."
   (if ghostel--send-files-function
       (progn (ghostel--on-user-input)
              (funcall ghostel--send-files-function files))
-    (ghostel-paste-string
-     (concat (mapconcat #'shell-quote-argument files " ") " "))))
+    (let ((shell (ghostel--quoting-shell)))
+      (ghostel-paste-string
+       (concat (mapconcat (lambda (file) (ghostel-quote-file-name file shell))
+                          files " ")
+               " ")))))
 
 (defun ghostel--dnd-handle-file (uri action)
   "Send the local file named by URI with `ghostel--dnd-send-files'.
@@ -5562,6 +5565,7 @@ spawn after initialization.  With BRIDGED non-nil none will be, and
           ghostel--shell-comm nil
           ghostel--shell-pgid-cache nil
           ghostel--shell-forked nil
+          ghostel--shell-program nil
           ghostel--redraw-timer nil
           ghostel--pending-redraw nil
           ghostel--plain-link-detection-timer nil

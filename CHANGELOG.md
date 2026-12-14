@@ -4,7 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `ghostel-quote-file-name` quotes a file name for a given shell, for
+  packages that type file names into a bridged terminal.
+
 ### Fixed
+- Dropped and pasted files, and the `cd` of a bookmark jump, are quoted for
+  the terminal's shell instead of Emacs's own, so PowerShell, cmd.exe and
+  Nushell read names with spaces and special characters.
 - OSC 8 file links without `file://`, such as `src/main.rs#L23`, now
   open at the specified line, column, or line range. As with `:23`, the
   suffix is parsed before the path is percent-decoded.

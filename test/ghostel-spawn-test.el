@@ -116,6 +116,67 @@ written by the portable PTY test helper."
   (should-not (ghostel--detect-shell "/usr/bin/gnushell-wrapper"))
   (should-not (ghostel--detect-shell "/bin/sh")))
 
+(ert-deftest ghostel-test-quote-file-name-shells ()
+  "The shell is named by its program, a path or an argv0."
+  (let ((system-type 'gnu/linux)
+        (file "/tmp/it's a\\b"))
+    (pcase-dolist (`(,quoted . ,shells)
+                   '(("/tmp/it\\'s\\ a\\\\b"
+                      "/bin/zsh" "-bash" "fish" "" nil
+                      "C:\\Program Files\\Git\\usr\\bin\\bash.exe")
+                     ("'/tmp/it''s a\\b'"
+                      "C:\\Program Files\\PowerShell\\7\\pwsh.exe"
+                      "C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\PowerShell.exe"
+                      "/usr/bin/pwsh" "-pwsh")
+                     ("\"/tmp/it's a\\b\""
+                      "C:\\WINDOWS\\system32\\cmd.exe" "CMD.EXE"
+                      "c:/emacs/libexec/emacs/31.1/x86_64-w64-mingw32/cmdproxy.exe")
+                     ("\"/tmp/it's a\\\\b\""
+                      "/opt/homebrew/bin/nu" "nu.exe" "nushell")))
+      (dolist (shell shells)
+        (should (equal quoted (ghostel-quote-file-name file shell)))))
+    ;; The name is matched whatever `case-fold-search' is.
+    (let ((case-fold-search nil))
+      (should (equal "\"/tmp/a\"" (ghostel-quote-file-name "/tmp/a" "CMD.EXE"))))))
+
+(ert-deftest ghostel-test-quote-file-name ()
+  "A file name is quoted in the syntax of the shell that reads it."
+  (let ((system-type 'gnu/linux))
+    (pcase-dolist (`(,file ,shell ,quoted)
+                   '(("/tmp/c.txt" "sh" "/tmp/c.txt")
+                     ("/tmp/a b&c$!.txt" "sh" "/tmp/a\\ b\\&c\\$\\!.txt")
+                     ("/tmp/it's" "sh" "/tmp/it\\'s")
+                     ("/tmp/a\nb" "sh" "/tmp/a'\n'b")
+                     ("" "sh" "''")
+                     ("/tmp/a\u2019b" "pwsh" "'/tmp/a\u2019\u2019b'")
+                     ("/tmp/a b.txt" "cmd" "\"/tmp/a b.txt\"")
+                     ("/tmp/a \"b\\c\" $x" "nu"
+                      "\"/tmp/a \\\"b\\\\c\\\" $x\"")))
+      (should (equal quoted (ghostel-quote-file-name file shell)))))
+  (let ((system-type 'windows-nt))
+    (pcase-dolist (`(,file ,shell ,quoted)
+                   '(("c:/Users/me/100% x&y!.txt" "cmd.exe"
+                      "\"c:\\Users\\me\\100% x&y!.txt\"")
+                     ("c:/Users/me/it's.txt" "pwsh.exe"
+                      "'c:\\Users\\me\\it''s.txt'")
+                     ("c:/Users/me/a b.txt" "bash.exe" "c\\:/Users/me/a\\ b.txt")
+                     ("c:/Users/me/a b.txt" "nu.exe" "\"c:/Users/me/a b.txt\"")
+                     ;; An unknown shell reads what cmd.exe reads.
+                     ("c:/Users/me/a b.txt" nil "\"c:\\Users\\me\\a b.txt\"")))
+      (should (equal quoted (ghostel-quote-file-name file shell))))))
+
+(ert-deftest ghostel-test-quoting-shell ()
+  "A remote terminal without a known shell counts as a POSIX one."
+  (with-temp-buffer
+    (let ((default-directory "/tmp/"))
+      (should-not (ghostel--quoting-shell))
+      (setq-local ghostel--shell-program "/bin/zsh")
+      (should (equal "/bin/zsh" (ghostel--quoting-shell))))
+    (let ((default-directory "/ssh:host:/tmp/"))
+      (should (equal "/bin/zsh" (ghostel--quoting-shell)))
+      (setq-local ghostel--shell-program nil)
+      (should (equal "sh" (ghostel--quoting-shell))))))
+
 (ert-deftest ghostel-test-default-remote-shell-args-recognized ()
   "Recognized remote shells default to login+interactive args."
   (should (equal '("-l" "-i") (ghostel--default-remote-shell-args "/bin/zsh")))

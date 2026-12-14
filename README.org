@@ -2438,6 +2438,7 @@ identity without one.
 #+findex: ghostel-status-label
 #+findex: ghostel-set-password-pid
 #+findex: ghostel-theme-colors
+#+findex: ghostel-quote-file-name
 #+findex: ghostel-ensure-module
 
 A bridged terminal has no process.  A client package, such as one for a
@@ -2470,6 +2471,7 @@ and receives what is typed into it:
 | =ghostel-status-label=        | The label the mode line shows for program status records, also without a buffer.     |
 | =ghostel-set-password-pid=    | Detects password prompts on the tty of a process on this machine; returns that tty.  |
 | =ghostel-theme-colors=        | The colors of ghostel's faces, for a remote side that answers color queries itself.  |
+| =ghostel-quote-file-name=     | Quotes a file name for the shell that reads it, for a client that types file names.  |
 
 The functions are called in the terminal's buffer.  Without =:send= the
 buffer is read-only, and only =ghostel-set-size= resizes a bridged terminal.
@@ -2490,6 +2492,9 @@ several, and returns the label with its percent signs not doubled, or nil
 when nothing shows.
 =ghostel-send-string= with a non-nil second argument sends bytes that do not
 count as typed: the mark, the input mode and the scroll position stay.
+=ghostel-quote-file-name= takes a file name and the program of the shell that
+reads it, a path or a name such as =pwsh.exe=, or nil while the client does not
+know the shell.
 
 ** Project integration
 :properties:

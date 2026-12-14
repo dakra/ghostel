@@ -443,7 +443,8 @@ differs in spelling, nothing is typed."
   ;; reuse-branch guard passes); a dummy pipe process satisfies the handler's
   ;; live-shell check, and the send functions are stubbed.
   (ghostel-test--with-terminal-buffer (buf term 24 80 1000)
-    (setq-local ghostel--process (ghostel-test--dummy-process "bm-cd" nil))
+    (setq-local ghostel--process (ghostel-test--dummy-process "bm-cd" nil)
+                ghostel--shell-program "/bin/sh")
     ;; An empty buffer with the cursor at its start is an idle prompt.
     (setq ghostel--cursor-char-pos (point-min))
     (let ((sent nil)
@@ -459,8 +460,7 @@ differs in spelling, nothing is typed."
         (ghostel-bookmark-handler
          (ghostel-test--bookmark-record (buffer-name) remote))
         (should (equal (nreverse sent)
-                       `((string . ,(concat "cd " (shell-quote-argument
-                                                   (file-local-name remote))))
+                       '((string . "cd /remote\\ dir/")
                          (key . "return"))))
         ;; Disabled: nothing is typed even though the dirs differ.
         (setq sent nil)

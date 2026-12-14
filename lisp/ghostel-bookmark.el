@@ -127,7 +127,8 @@ is non-nil, a `cd' is typed into it, but only while the shell is idle
           ;; We record remote dirs as TRAMP paths, so strip the TRAMP prefix
           ;; with `file-local-name', and quote so paths with spaces survive.
           (ghostel-send-string
-           (concat "cd " (shell-quote-argument (file-local-name dir))))
+           (concat "cd " (ghostel-quote-file-name (file-local-name dir)
+                                                  (ghostel--quoting-shell))))
           (ghostel-send-key "return"))))
     (set-buffer buf)))
 

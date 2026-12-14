@@ -211,6 +211,54 @@ Used for prompt navigation and optional re-application after full redraws.")
      ((string-match-p "fish" base) 'fish)
      ((member base '("nu" "nushell")) 'nu))))
 
+(defun ghostel-quote-file-name (file shell)
+  "Return FILE quoted as one word for SHELL to read.
+SHELL is the program of the shell, a path or a name such as \"/bin/zsh\",
+\"-zsh\" or \"pwsh.exe\", or nil when it is not known.  PowerShell gets
+single quotes, cmd.exe double quotes, Nushell double quotes with backslash
+escapes, and another shell the backslash escapes of a POSIX shell.
+An unknown shell counts as cmd.exe on Windows, whose double quotes
+PowerShell reads too, and as a POSIX shell elsewhere.  On Windows,
+the slashes of FILE become backslashes for PowerShell and cmd.exe.
+
+cmd.exe has no escape inside double quotes, so a %NAME% in FILE can
+expand, and so can a $NAME when the unknown shell is PowerShell."
+  (let* ((name (and shell
+                    (replace-regexp-in-string
+                     "\\`-\\|\\.exe\\'" ""
+                     (downcase (car (last (split-string shell "[/\\\\]")))))))
+         (syntax (cond ((member name '("pwsh" "powershell")) 'powershell)
+                       ;; Emacs's cmdproxy runs cmd.exe.
+                       ((member name '("cmd" "cmdproxy")) 'cmd)
+                       ((member name '("nu" "nushell")) 'nu)
+                       (name 'posix)
+                       ((eq system-type 'windows-nt) 'cmd)
+                       (t 'posix)))
+         (file (if (and (memq syntax '(powershell cmd))
+                        (eq system-type 'windows-nt))
+                   (subst-char-in-string ?/ ?\\ file)
+                 file)))
+    (pcase syntax
+      ;; PowerShell reads typographic single quotes as quotes too.
+      ('powershell (concat "'" (replace-regexp-in-string
+                                "['‘’‚‛]" "\\&\\&" file)
+                           "'"))
+      ('cmd (concat "\"" file "\""))
+      ('nu (concat "\"" (replace-regexp-in-string "[\\\\\"]" "\\\\\\&" file)
+                   "\""))
+      ;; As `shell-quote-argument' quotes for a POSIX shell.
+      (_ (if (equal file "")
+             "''"
+           (replace-regexp-in-string
+            "\n" "'\n'"
+            (replace-regexp-in-string "[^-0-9a-zA-Z_./\n]" "\\\\\\&" file)))))))
+
+(defun ghostel--quoting-shell ()
+  "Return the shell to quote file names for in this terminal.
+A remote terminal without a known shell counts as a POSIX one."
+  (or ghostel--shell-program
+      (and (file-remote-p default-directory) "sh")))
+
 (defun ghostel--tramp-shell-spec (method)
   "Return (PROGRAM . EXTRA-ARGS) for TRAMP METHOD from `ghostel-tramp-shells'.
 METHOD is a TRAMP method string or t for the default.

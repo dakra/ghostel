@@ -51,7 +51,8 @@ SPEC is the keywords for `ghostel-make-terminal'."
       (let ((old ghostel--term))
         (setq ghostel--prompt-positions '((1 . 0))
               ghostel--password-pid 42
-              ghostel--password-tty "/dev/ttys999")
+              ghostel--password-tty "/dev/ttys999"
+              ghostel--shell-program "/bin/zsh")
         (setq-local ghostel-bridge-test--own 'kept)
         (ghostel-write-output "old")
         (ghostel--commit-frame buffer)
@@ -64,6 +65,7 @@ SPEC is the keywords for `ghostel-make-terminal'."
         (should-not sent)
         (should-not ghostel--prompt-positions)
         (should-not (or ghostel--password-pid ghostel--password-tty))
+        (should-not ghostel--shell-program)
         (should (eq 'kept (bound-and-true-p ghostel-bridge-test--own)))
         (should (equal '(20 . 5) (ghostel-terminal-size)))))))
 

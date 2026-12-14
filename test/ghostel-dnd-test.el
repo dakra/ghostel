@@ -35,14 +35,15 @@ concatenated."
 The buffer must be displayed so its buffer-local
 `dnd-protocol-alist' is in effect when the dnd layer re-selects
 the drop window.  A live placeholder process is installed as
-`ghostel--process'."
+`ghostel--process', and the terminal's shell is /bin/sh."
   (declare (indent 0) (debug t))
   `(let ((buf (generate-new-buffer " *ghostel-dnd-test*")))
      (unwind-protect
          (progn
            (with-current-buffer buf
              (ghostel-mode)
-             (setq ghostel--process
+             (setq ghostel--shell-program "/bin/sh"
+                   ghostel--process
                    (start-process "ghostel-dnd-test" nil "sleep" "30")))
            (set-window-buffer (selected-window) buf)
            (with-current-buffer buf ,@body))
@@ -86,7 +87,7 @@ ours, and the global value must stay untouched."
                                       (url-hexify-string
                                        file url-path-allowed-chars)))))
                    (delete-directory dir t))))
-      (should (equal sent (concat (shell-quote-argument file) " "))))))
+      (should (string-suffix-p "/it\\'s\\ a\\ file " sent)))))
 
 (ert-deftest ghostel-test-dnd-multi-file-drop-space-separated ()
   "Two dropped URLs produce both paths, space-separated."
@@ -190,17 +191,21 @@ layer runs no default handler such as `find-file'."
         (cons type (cons '(ns-drag-operation-copy) objects))))
 
 (ert-deftest ghostel-test-drop-file-pastes-quoted-joined-paths ()
-  "A file drop pastes shell-quoted paths, space-joined, space-terminated."
+  "A file drop pastes paths quoted for the terminal's shell.
+They are space-joined and space-terminated."
   (let ((pasted nil)
         (event (ghostel-test--drop-event 'file "/tmp/a b.png" "/tmp/c d.png")))
     (cl-letf (((symbol-function 'ghostel--paste-text)
                (lambda (text) (push text pasted)))
               ((symbol-function 'ghostel--ensure-ghostel-buffer) #'ignore)
               ((symbol-function 'ghostel--on-user-input) #'ignore))
-      (ghostel--drop event)
-      (should (equal pasted
-                     (list (concat (shell-quote-argument "/tmp/a b.png") " "
-                                   (shell-quote-argument "/tmp/c d.png") " ")))))))
+      (with-temp-buffer
+        (setq-local ghostel--shell-program "/bin/sh")
+        (ghostel--drop event)
+        (setq-local ghostel--shell-program "pwsh")
+        (ghostel--drop event))
+      (should (equal pasted '("'/tmp/a b.png' '/tmp/c d.png' "
+                              "/tmp/a\\ b.png /tmp/c\\ d.png "))))))
 
 (ert-deftest ghostel-test-drop-file-calls-send-files-function ()
   "A file drop hands its paths to `ghostel--send-files-function'.
@@ -284,7 +289,7 @@ It counts as user input."
   (let ((python (executable-find "python3")))
     (unless python (ert-skip "python3 not available"))
     (ghostel-test--with-pty-matrix backend
-      (let* ((quoted (concat (shell-quote-argument "/tmp/a b.png") " "))
+      (let* ((quoted "/tmp/a\\ b.png ")
              (payload (concat "\e[200~" quoted "\e[201~")))
         (ghostel-test--with-exec-buffer
             (buf proc python
