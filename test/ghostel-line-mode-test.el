@@ -2410,6 +2410,35 @@ prompt and engages on the redraw that exposes one."
       (should-not ghostel--pending-initial-line-mode)
       (should (markerp ghostel--line-input-start)))))
 
+(ert-deftest ghostel-test-initial-line-mode-enters-at-unrecognized-prompt ()
+  "Deferred line mode enters once the cursor leaves column 0 on the main screen.
+Covers a prompt that neither OSC 133 nor `ghostel-prompt-regexp' recognizes."
+  :tags '(native)
+  (ghostel-test--with-terminal-buffer (buf term 5 80 1000)
+    (setq ghostel-detect-password-prompts nil)
+    (set-window-buffer (selected-window) buf)
+    (setq ghostel--process 'fake-proc)
+    (setq ghostel--pending-initial-line-mode t)
+    (cl-letf (((symbol-function 'process-live-p) (lambda (_p) t))
+              ((symbol-function 'ghostel--write-pty) #'ignore)
+              ((symbol-function 'ghostel--invalidate) #'ignore))
+      ;; Output ending in a newline leaves the cursor at column 0.
+      (ghostel--write-vt term "starting up...\r\n")
+      (ghostel--redraw-now buf)
+      (should ghostel--pending-initial-line-mode)
+      ;; The cursor past column 0 on the alt screen does not count.
+      (ghostel--write-vt term "\e[?1049hTUI")
+      (ghostel--redraw-now buf)
+      (should ghostel--pending-initial-line-mode)
+      (should (eq ghostel--input-mode 'semi-char))
+      (ghostel--write-vt term "\e[?1049l[user@host ~] ")
+      (ghostel--redraw-now buf)
+      (should (eq ghostel--input-mode 'line))
+      (should-not ghostel--pending-initial-line-mode)
+      (should (= 14 (save-excursion
+                      (goto-char ghostel--line-input-start)
+                      (current-column)))))))
+
 (ert-deftest ghostel-test-initial-line-mode-respects-manual-override ()
   "A manual mode switch before the first prompt cancels deferred line entry."
   :tags '(native)

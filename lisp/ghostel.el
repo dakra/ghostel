@@ -615,9 +615,9 @@ and bottom (like ghostty's `window-padding-balance'),
 
 (defcustom ghostel-initial-input-mode 'semi-char
   "Input mode a freshly started `ghostel' terminal begins in.
-One of `semi-char' (default), `char', or `line'.  `line' engages on
-the first redraw that exposes a prompt, because it needs a prompt to
-anchor the input region.  Has no effect on `ghostel-exec'."
+One of `semi-char' (default), `char', or `line'.  `line' engages once
+the shell prints its prompt: a detected prompt, or the cursor past
+column 0 on the main screen.  Has no effect on `ghostel-exec'."
   :type '(choice (const :tag "Semi-char (default)" semi-char)
                  (const :tag "Char mode" char)
                  (const :tag "Line mode" line)))

@@ -9,6 +9,10 @@ All notable changes to this project will be documented in this file.
   packages that type file names into a bridged terminal.
 
 ### Fixed
+- `ghostel-initial-input-mode` set to `line` starts line mode at prompts
+  that neither shell integration nor `ghostel-prompt-regexp` recognizes,
+  such as tcsh's `[user@host dir] `.  The README shows how to add OSC 133
+  prompt markers to tcsh.
 - Dropped and pasted files, and the `cd` of a bookmark jump, are quoted for
   the terminal's shell instead of Emacs's own, so PowerShell, cmd.exe and
   Nushell read names with spaces and special characters.

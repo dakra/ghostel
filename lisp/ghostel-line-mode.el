@@ -42,6 +42,7 @@
 
 (defvar ghostel--char-mode-override-active)
 (defvar ghostel--cursor-char-pos)
+(defvar ghostel--cursor-pos)
 (defvar ghostel--input-mode)
 (defvar ghostel--mode-line-tag)
 (defvar ghostel--term)
@@ -846,14 +847,17 @@ screen.  Also drives the deferred startup entry when
 
 (defun ghostel--line-mode-maybe-enter-initial ()
   "Enter line mode once the first prompt renders, if armed at startup.
-Armed by `ghostel-initial-input-mode' = `line'.  Runs each redraw cycle until a
-prompt appears, then enters and disarms.  A manual mode switch during startup
-wins: a non-semi-char buffer drops the flag without entering."
+Armed by `ghostel-initial-input-mode' = `line'.  Runs each redraw cycle until
+a prompt is detected or the cursor leaves column 0 on the main screen,
+then enters and disarms.  A manual mode switch during startup wins:
+a non-semi-char buffer drops the flag without entering."
   (when ghostel--pending-initial-line-mode
     (cond
      ((not (eq ghostel--input-mode 'semi-char))
       (setq ghostel--pending-initial-line-mode nil))
-     ((ghostel--cursor-row-input-start)
+     ((or (ghostel--cursor-row-input-start)
+          (and (not (ghostel-alt-screen-p))
+               (> (or (car-safe ghostel--cursor-pos) 0) 0)))
       (setq ghostel--pending-initial-line-mode nil)
       (ghostel-line-mode)))))
 

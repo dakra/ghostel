@@ -402,6 +402,22 @@ work with it.  Use a newer bash (e.g. Homebrew's) via =ghostel-shell=, or source
 =ghostel.bash= manually from =~/.bashrc= as shown above.
 #+end_note
 
+tcsh has no ghostel integration; for OSC 133 prompt markers, wrap your prompt
+as below (replacing =[%n@%m %c]=).  tcsh drops a =%{...%}= at the very end of
+the prompt, so the =133;B= marker goes before the last character.
+This replaces any existing =precmd= / =postcmd= alias.
+
+#+begin_src tcsh
+# tcsh - add to ~/.tcshrc:
+if ($?INSIDE_EMACS) then
+  if ("$INSIDE_EMACS" =~ ghostel*) then
+    alias precmd 'set __ghostel_st = $status; if ($?__ghostel_cmd) printf "\033]133;D;%s\007" $__ghostel_st; unset __ghostel_cmd; printf "\033]133;A\007"'
+    alias postcmd 'set __ghostel_cmd; printf "\033]133;C\007"'
+    set prompt = "%{\033]133;P;k=i\007%}[%n@%m %c]%{\033]133;B\007%} "
+  endif
+endif
+#+end_src
+
 Remote (TRAMP / outbound =ssh=) shell integration has its own setup; see [[#tramp-remote-terminals][TRAMP
 (Remote Terminals)]].
 
