@@ -85,6 +85,23 @@ SPEC is (TERM EVENTS).  EVENTS holds (EVENT . DATA) conses, newest first."
         (ghostel-test--wait-until (lambda () (eq 'exit (caar events))) proc)
         (should (equal body (ghostel-test--control-mode-body events)))))))
 
+(ert-deftest ghostel-test-control-mode-no-focus-report ()
+  "A focus change inside a frame writes nothing to the PTY.
+The frame's PTY carries tmux commands; a focus report with mode 1004 on
+is a command line tmux rejects, and its reply's raw ESC ends the frame."
+  :tags '(native)
+  (ghostel-test--with-control-mode (term events)
+    (let (sent)
+      (setq-local ghostel--pty-out-function (lambda (data) (push data sent)))
+      (ghostel-test--control-mode-write term "\e[?1004h\eP1000p%begin\r\n")
+      (should (eq 'enter (car (car (last events)))))
+      (should-not (ghostel--focus-event term nil))
+      (should-not sent)
+      (ghostel-test--control-mode-write term "\e\\")
+      (should (eq 'exit (caar events)))
+      (should (ghostel--focus-event term nil))
+      (should (equal '("\e[O") sent)))))
+
 (ert-deftest ghostel-test-control-mode-other-dcs ()
   "Other DCS sequences report nothing."
   :tags '(native)

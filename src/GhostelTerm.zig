@@ -291,6 +291,10 @@ pub fn encodeFocus(self: *Self, gained: bool) !bool {
     const enabled = blk: {
         try self.lock();
         defer self.unlock();
+        // Inside a tmux control-mode frame the PTY carries tmux commands,
+        // and a focus report there is a command line tmux rejects with a
+        // raw ESC in its reply, which ends the frame.
+        if (self.stream.handler.control_mode) break :blk false;
         break :blk self.terminal.modes.get(.focus_event);
     };
     if (!enabled) return false;
