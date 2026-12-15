@@ -257,5 +257,16 @@ Returns (BUFFER SESSION)."
       (should (= scroll-conservatively 0))
       (should-not (local-variable-p 'truncate-lines)))))
 
+(ert-deftest ghostel-test-embedded-on-selected-frame-p ()
+  "Only a live window on the selected frame may be selected for redraw."
+  :tags '(native)
+  (let ((win (selected-window)))
+    (should (ghostel--embedded-on-selected-frame-p win))
+    (cl-letf (((symbol-function 'window-frame) (lambda (_w) 'other-frame)))
+      (should-not (ghostel--embedded-on-selected-frame-p win)))
+    (cl-letf (((symbol-function 'window-live-p) (lambda (_w) nil)))
+      (should-not (ghostel--embedded-on-selected-frame-p win)))
+    (should-not (ghostel--embedded-on-selected-frame-p nil))))
+
 (provide 'ghostel-embedded-test)
 ;;; ghostel-embedded-test.el ends here

@@ -77,6 +77,17 @@ settings from before the session, so finishing can restore them."
   (native-p nil)
   host-settings)
 
+(defun ghostel--embedded-on-selected-frame-p (window)
+  "Return non-nil when WINDOW is live and on the selected frame.
+Redrawing a window on another frame via `with-selected-window' temporarily
+selects that frame, and Emacs `font-at' can dereference a NULL face when
+the frame's face cache has not been realized (e.g. a frame on an inactive
+workspace).  Only select a window for redraw when it is on the selected
+frame.  Otherwise render without switching frames so the renderer falls
+back to `face-attribute'."
+  (and (window-live-p window)
+       (eq (window-frame window) (selected-frame))))
+
 (defun ghostel--embedded-live-p (session)
   "Return non-nil when SESSION still has a terminal to render."
   (and (ghostel-embedded-p session)
@@ -439,14 +450,17 @@ keeps a retry scheduled when the renderer declined."
       (ghostel--embedded-cancel-timer session)
       (let* ((inhibit-read-only t)
              (inhibit-modification-hooks t)
-             (window (get-buffer-window (current-buffer) t))
+             (window (or (get-buffer-window (current-buffer))
+                         (get-buffer-window (current-buffer) t)))
              (term (ghostel-embedded-term session))
              (rendered
-              (if (and window (window-live-p window))
+              (if (ghostel--embedded-on-selected-frame-p window)
                   ;; Glyph metrics and `font-at' need the window that
                   ;; displays the host buffer.
                   (with-selected-window window
                     (ghostel--redraw term nil force))
+                ;; Do not select a window on another frame for redraw: its
+                ;; face cache may be unrealized and `font-at' would crash.
                 (ghostel--redraw term nil force))))
         (when rendered
           ;; The renderer rewrites the region every frame, so the
