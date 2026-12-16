@@ -14,15 +14,6 @@ const log = std.log.scoped(.GhostelHandler);
 // xterm limits the title stack to 10 entries.
 const title_stack_max = 10;
 
-pub fn reportedSize(terminal: *const gt.Terminal) gt.size_report.Size {
-    return .{
-        .rows = terminal.rows,
-        .columns = terminal.cols,
-        .cell_width = terminal.width_px / terminal.cols,
-        .cell_height = terminal.height_px / terminal.rows,
-    };
-}
-
 pub fn GhostelHandler(Effects: type) type {
     return struct {
         const Self = @This();
@@ -198,7 +189,8 @@ pub fn GhostelHandler(Effects: type) type {
 
         /// Called for XTWINOPS size queries (CSI 14/16/18 t).
         fn sizeCallback(handler: *gt.TerminalStream.Handler) ?gt.size_report.Size {
-            return reportedSize(handler.terminal);
+            const self: *Self = @fieldParentPtr("inner", handler);
+            return self.term.reportedSize();
         }
 
         /// Called when the terminal title changes.  A cleared title (empty

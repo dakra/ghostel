@@ -8,8 +8,7 @@ const Allocator = std.mem.Allocator;
 
 const emacs = @import("emacs.zig");
 const gt = @import("ghostty-vt");
-const handler = @import("handler.zig");
-const GhostelHandler = handler.GhostelHandler;
+const GhostelHandler = @import("handler.zig").GhostelHandler;
 const Renderer = @import("Renderer.zig");
 const RecursiveMutex = @import("RecursiveMutex.zig");
 const input = @import("input.zig");
@@ -123,20 +122,33 @@ pub fn redraw(self: *Self, force_full: bool, force_sync: bool) !bool {
 
         // Programs with mode 2048 on, such as Neovim, ignore SIGWINCH.
         break :blk if (resized and self.terminal.modes.get(.in_band_size_reports))
-            handler.reportedSize(&self.terminal)
+            self.reportedSize()
         else
             null;
     };
 
-    // Written outside the lock: a full PTY must not stall the reader thread.
-    // Best effort: the next resize reports again.
-    if (report) |size| {
-        var buf: [64]u8 = undefined;
-        var writer = std.Io.Writer.fixed(&buf);
-        try gt.size_report.encode(&writer, .mode_2048, size);
-        self.ptyWrite(writer.buffered()) catch {};
-    }
+    // A full PTY must not stall the reader thread while the lock is held.
+    if (report) |size| try self.writeInBandSizeReport(size);
     return true;
+}
+
+fn writeInBandSizeReport(self: *Self, size: gt.size_report.Size) !void {
+    var buf: [64]u8 = undefined;
+    var writer = std.Io.Writer.fixed(&buf);
+    try gt.size_report.encode(&writer, .mode_2048, size);
+    // Best effort: the next resize reports again.
+    self.ptyWrite(writer.buffered()) catch {};
+}
+
+/// Geometry for VT size reports. The terminal must be locked.
+pub fn reportedSize(self: *const Self) gt.size_report.Size {
+    const terminal = &self.terminal;
+    return .{
+        .rows = terminal.rows,
+        .columns = terminal.cols,
+        .cell_width = terminal.width_px / terminal.cols,
+        .cell_height = terminal.height_px / terminal.rows,
+    };
 }
 
 /// Window size for the PTY.  The terminal must be locked.
