@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.69.0] — 2026-12-16
+
 ### Added
 - `ghostel-quote-file-name` quotes a file name for a given shell, for
   packages that type file names into a bridged terminal.
@@ -35,6 +37,13 @@ All notable changes to this project will be documented in this file.
   reports only a sub-record, such as `id=build`, with OSC 7501.
 - The end of OSC 9;4 progress no longer deletes the terminal's other program
   status records, such as a sub-record's `done` or `error`.
+- Line mode keeps the input being composed when `M-p` browses history:
+  `M-n` past the newest entry brings it back, as in comint and readline,
+  and `M-n` while not browsing leaves the input alone.
+- With `auto-hscroll-mode` off, a horizontal scroll from Shift+wheel,
+  `scroll-left` or `scroll-right` resets to column 0 once the window
+  follows the output again, instead of cutting off the first columns for
+  good.  A terminal wider than its window keeps its scroll.
 
 ## [0.68.0] — 2026-11-30
 
