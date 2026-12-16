@@ -329,6 +329,40 @@
     (should (equal '(:state working :progress 50)
                    (cdr (assoc "" ghostel-program-status))))))
 
+(ert-deftest ghostel-status-test-osc7501-child-ends-progress ()
+  "The first OSC 7501 child report drops running OSC 9;4 progress, not an error."
+  (pcase-dolist (`(,state ,kept) '(("set" nil)
+                                   ("pause" nil)
+                                   ("error" (("" :state error)))))
+    (ghostel-status-test--with-log log
+      (ghostel--osc-progress state 40)
+      (ghostel-status-test--report "working" "build")
+      (should (equal `(("build" :state working) ,@kept)
+                     ghostel-program-status)))))
+
+(ert-deftest ghostel-status-test-osc7501-root-replaces-progress ()
+  "An OSC 7501 root report replaces OSC 9;4 progress in one change."
+  (ghostel-status-test--with-log log
+    (ghostel--osc-progress "pause" nil)
+    (ghostel-status-test--report "blocked" nil "auth")
+    (should (equal '(("" (:state blocked) (:state blocked :kind auth))
+                     ("" nil (:state blocked)))
+                   log))))
+
+(ert-deftest ghostel-status-test-osc9-remove-keeps-earlier-records ()
+  "OSC 9;4 remove drops only progress, not what an earlier program left."
+  (dolist (state '("done" "error"))
+    (ghostel-status-test--with-log log
+      (ghostel-status-test--report "error" "build")
+      (ghostel-status-test--report state nil nil nil "claude")
+      (ghostel-status--drop-running)
+      (let ((left ghostel-program-status))
+        (ghostel--osc-progress "remove" nil)
+        (should (equal left ghostel-program-status)))
+      (ghostel--osc-progress "set" 40)
+      (ghostel--osc-progress "remove" nil)
+      (should (equal '(("build" :state error)) ghostel-program-status)))))
+
 (ert-deftest ghostel-status-test-reporting-p ()
   "Non-nil from an OSC 7501 report until a prompt or a root `clear'."
   (ghostel-status-test--with-log log

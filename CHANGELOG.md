@@ -31,6 +31,10 @@ All notable changes to this project will be documented in this file.
 - File link detection skips paths starting with `/\`, such as the regex
   `/\r/g`.  On Windows such text names a network share, and looking up the
   host froze Emacs for seconds.
+- OSC 9;4 progress no longer stays in the mode line when a program then
+  reports only a sub-record, such as `id=build`, with OSC 7501.
+- The end of OSC 9;4 progress no longer deletes the terminal's other program
+  status records, such as a sub-record's `done` or `error`.
 
 ## [0.68.0] — 2026-11-30
 

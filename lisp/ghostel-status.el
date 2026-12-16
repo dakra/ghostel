@@ -355,6 +355,10 @@ PROGRESS is an integer or nil."
               (id (or id "")))
     (if (eq state 'clear)
         (ghostel-status--clear id)
+      ;; Before the first report only OSC 9;4 can have a running record,
+      ;; the root, and its updates are ignored from here on.
+      (unless (or ghostel-status--osc7501-seen (string-empty-p id))
+        (ghostel-status--drop-running))
       (setq ghostel-status--osc7501-seen t)
       (ghostel-status--set
        id (ghostel-status--valid-record
@@ -400,7 +404,13 @@ STATE is the ConEmu state name, PROGRESS an integer 0-100 or nil.
 Ignored while the program reports its status with OSC 7501."
   (unless ghostel-status--osc7501-seen
     (pcase state
-      ("remove" (ghostel-status--clear ""))
+      ;; A `done' root, or an `error' with an app or text,
+      ;; is what an earlier program left with OSC 7501.
+      ("remove" (ghostel-status--remove-if
+                 (lambda (entry)
+                   (and (string-empty-p (car entry))
+                        (or (memq (plist-get (cdr entry) :state) '(working blocked))
+                            (equal (cdr entry) '(:state error)))))))
       ("set" (ghostel-status--set
               "" (ghostel-status--record 'working :progress (or progress 0))))
       ("indeterminate" (ghostel-status--set "" (ghostel-status--record 'working)))
