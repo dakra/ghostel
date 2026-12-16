@@ -2451,6 +2451,7 @@ identity without one.
 #+findex: ghostel-set-command-running
 #+findex: ghostel-last-prompt
 #+findex: ghostel-set-program-status
+#+findex: ghostel-status-reporting-p
 #+findex: ghostel-status-label
 #+findex: ghostel-set-password-pid
 #+findex: ghostel-theme-colors
@@ -2484,6 +2485,7 @@ and receives what is typed into it:
 | =ghostel-set-command-running= | Records a command's start or end when the client learns it without OSC 133.          |
 | =ghostel-last-prompt=         | The newest prompt the shell marked with OSC 133, to tell whether one came since.     |
 | =ghostel-set-program-status=  | Replaces the program status records with those the remote side keeps.                |
+| =ghostel-status-reporting-p=  | Non-nil while the program reports its status with OSC 7501, not OSC 9;4 progress.    |
 | =ghostel-status-label=        | The label the mode line shows for program status records, also without a buffer.     |
 | =ghostel-set-password-pid=    | Detects password prompts on the tty of a process on this machine; returns that tty.  |
 | =ghostel-theme-colors=        | The colors of ghostel's faces, for a remote side that answers color queries itself.  |

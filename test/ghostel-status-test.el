@@ -329,6 +329,22 @@
     (should (equal '(:state working :progress 50)
                    (cdr (assoc "" ghostel-program-status))))))
 
+(ert-deftest ghostel-status-test-reporting-p ()
+  "Non-nil from an OSC 7501 report until a prompt or a root `clear'."
+  (ghostel-status-test--with-log log
+    (ghostel--osc-progress "indeterminate" nil)
+    (should ghostel-program-status)
+    (should-not (ghostel-status-reporting-p))
+    (ghostel-status-test--report "done")
+    (should (ghostel-status-reporting-p))
+    (ghostel-status--drop-running)
+    (should (equal '(("" :state done)) ghostel-program-status))
+    (should-not (ghostel-status-reporting-p))
+    (ghostel-status-test--report "working")
+    (should (ghostel-status-reporting-p))
+    (ghostel-status-test--report "clear")
+    (should-not (ghostel-status-reporting-p))))
+
 (defmacro ghostel-status-test--with-mode-line (&rest body)
   "Run BODY in a temp buffer with only the mode-line member and no spinner."
   (declare (indent 0))

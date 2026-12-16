@@ -7,6 +7,8 @@ All notable changes to this project will be documented in this file.
 ### Added
 - `ghostel-quote-file-name` quotes a file name for a given shell, for
   packages that type file names into a bridged terminal.
+- `ghostel-status-reporting-p` tells whether the terminal's program
+  reports its status with OSC 7501, rather than OSC 9;4 progress.
 
 ### Fixed
 - `ghostel-initial-input-mode` set to `line` starts line mode at prompts

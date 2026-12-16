@@ -388,6 +388,12 @@ or removed.  With non-nil QUIET none of these changes notifies."
           (ghostel-status--change id was record))))
     (ghostel-status--acknowledge-seen)))
 
+(defun ghostel-status-reporting-p ()
+  "Return non-nil while the terminal's program reports its status with OSC 7501.
+Also after calling `ghostel-set-program-status' with a non-empty list.
+OSC 9;4 progress is ignored meanwhile."
+  ghostel-status--osc7501-seen)
+
 (defun ghostel--osc-progress (state progress)
   "Apply a ConEmu OSC 9;4 report from the native module to the root record.
 STATE is the ConEmu state name, PROGRESS an integer 0-100 or nil.
