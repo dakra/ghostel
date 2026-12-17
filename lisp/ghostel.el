@@ -5334,6 +5334,8 @@ may change freely (`ghostel-compile' finalize relies on this)."
   (setq-local scroll-margin 0)
   (setq-local auto-hscroll-mode nil)
   (setq-local hscroll-margin 0)
+  ;; `visual-line-mode' off resets `truncate-lines', so this has to come first.
+  (when global-visual-line-mode (visual-line-mode -1))
   (setq-local truncate-lines t)
   (setq-local scroll-conservatively 101)
   ;; NBSP is ordinary terminal padding; don't let `nobreak-space' repaint it.

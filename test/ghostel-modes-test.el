@@ -145,6 +145,34 @@ invisibly to the grid sizing math (discussion #534)."
             (should (null (get-char-property (point-min) 'line-height)))))
       (setq-default default-text-properties old))))
 
+(ert-deftest ghostel-test-mode-opts-out-of-global-visual-line-mode ()
+  "`global-visual-line-mode' leaves ghostel buffers truncating long rows.
+`visual-line-mode' in `ghostel-mode-hook' turns it on."
+  (let ((old global-visual-line-mode))
+    (unwind-protect
+        (progn
+          (global-visual-line-mode 1)
+          (with-temp-buffer
+            (ghostel-mode)
+            (should-not visual-line-mode)
+            (should truncate-lines)
+            (should-not word-wrap))
+          (let ((ghostel-mode-hook '(visual-line-mode)))
+            (with-temp-buffer
+              (ghostel-mode)
+              (should visual-line-mode)
+              (should-not truncate-lines))))
+      (global-visual-line-mode (if old 1 -1)))))
+
+(ert-deftest ghostel-test-mode-leaves-visual-line-mode-hook-alone ()
+  "`ghostel-mode' does not run `visual-line-mode-hook' on its own."
+  (let* ((global-visual-line-mode nil)
+         (runs 0)
+         (visual-line-mode-hook (list (lambda () (setq runs (1+ runs))))))
+    (with-temp-buffer
+      (ghostel-mode)
+      (should (= runs 0)))))
+
 (ert-deftest ghostel-test-mode-applies-line-spacing-custom ()
   "`ghostel-line-spacing' seeds the buffer-local `line-spacing'."
   (let ((ghostel-line-spacing 3))

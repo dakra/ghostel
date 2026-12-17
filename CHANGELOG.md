@@ -9,6 +9,12 @@ All notable changes to this project will be documented in this file.
   the font of the line showing it, for packages that show program status
   labels in a tab line or header line.
 
+### Changed
+- `global-visual-line-mode` no longer turns on in new ghostel buffers.  Rows
+  wider than the window, such as those with an emoji no font covers,
+  wrapped onto a second line and pushed the rows below them down.  Add
+  `visual-line-mode` to `ghostel-mode-hook` to turn it on anyway.
+
 ### Fixed
 - An emoji status label and the password label keep the mode line at the
   height of its font.  With an emoji font taller than the text font the
