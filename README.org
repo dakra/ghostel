@@ -1082,7 +1082,9 @@ default members:
   =working= with a percentage; a kind or =progress= without an entry uses
   the state's.  Values are =format-spec= strings: =%p= the percentage, =%k=
   the kind, =%n= the count, =%c= the count only when there are several, =%x=
-  =" ×N"= only then.  Words instead of emoji:
+  =" ×N"= only then.  A mode line scales a glyph taller than its font, as
+  emoji often are, so that a label does not change the line's height; a
+  character with a =display= property keeps it.  Words instead of emoji:
   #+begin_src emacs-lisp
   (setq ghostel-status-mode-line-labels 'words)
   #+end_src
@@ -2453,6 +2455,7 @@ identity without one.
 #+findex: ghostel-set-program-status
 #+findex: ghostel-status-reporting-p
 #+findex: ghostel-status-label
+#+findex: ghostel-fit-glyphs
 #+findex: ghostel-set-password-pid
 #+findex: ghostel-theme-colors
 #+findex: ghostel-quote-file-name
@@ -2487,6 +2490,7 @@ and receives what is typed into it:
 | =ghostel-set-program-status=  | Replaces the program status records with those the remote side keeps.                |
 | =ghostel-status-reporting-p=  | Non-nil while the program reports its status with OSC 7501, not OSC 9;4 progress.    |
 | =ghostel-status-label=        | The label the mode line shows for program status records, also without a buffer.     |
+| =ghostel-fit-glyphs=          | Scales the glyphs of a string that are taller than the font of the line showing it.  |
 | =ghostel-set-password-pid=    | Detects password prompts on the tty of a process on this machine; returns that tty.  |
 | =ghostel-theme-colors=        | The colors of ghostel's faces, for a remote side that answers color queries itself.  |
 | =ghostel-quote-file-name=     | Quotes a file name for the shell that reads it, for a client that types file names.  |
@@ -2508,6 +2512,10 @@ records added, changed or removed; with a non-nil second argument none of
 them notifies.  =ghostel-status-label= takes the same list, of one terminal or
 several, and returns the label with its percent signs not doubled, or nil
 when nothing shows.
+=ghostel-fit-glyphs= takes a string and the face of the line that shows it,
+such as =tab-line=, and returns it with the glyphs scaled that are taller than
+that face's font, so that the line keeps its height.  Pass it a label of
+=ghostel-status-label= before showing it in such a line.
 =ghostel-send-string= with a non-nil second argument sends bytes that do not
 count as typed: the mark, the input mode and the scroll position stay.
 =ghostel-quote-file-name= takes a file name and the program of the shell that

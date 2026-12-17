@@ -523,6 +523,55 @@ A record without text inherits its app from an ancestor in RECORDS only."
                                            ("b" :state "done")))))
     (should-not (ghostel-status-label '(("" :state idle) ("a" :state idle))))))
 
+(defmacro ghostel-status-test--with-fonts (&rest body)
+  "Run BODY on a graphic display with a text font of 11+3 pixels.
+✅ comes from a font of 15+5 pixels at the same size."
+  (declare (indent 0))
+  `(cl-letf (((symbol-function 'display-graphic-p) (lambda (&rest _) t))
+             ((symbol-function 'face-font)
+              (lambda (_face &optional _frame char)
+                (if (eq char ?✅) "emoji" "text")))
+             ((symbol-function 'font-info)
+              (lambda (name &rest _)
+                ;; SIZE at 2, HEIGHT at 3, ASCENT at 8, DESCENT at 9.
+                (if (equal name "emoji")
+                    [nil nil 12 20 nil nil nil nil 15 5]
+                  [nil nil 12 14 nil nil nil nil 11 3]))))
+     ,@body))
+
+(ert-deftest ghostel-status-test-fit-glyphs-scales-tall-glyph ()
+  "A glyph taller than the face's font is scaled so that both sides fit.
+Without a graphic display the string comes back as it is."
+  (let* ((label " ✅2")
+         (fit (ghostel-status-test--with-fonts
+                (ghostel-fit-glyphs label 'mode-line))))
+    ;; The descent allows 3/5 of 12 pixels, so 7.
+    (should (equal `(height (* ,(/ 7 12.0) height))
+                   (get-text-property 1 'display fit)))
+    (should-not (get-text-property 0 'display fit))
+    (should-not (get-text-property 2 'display fit))
+    (should-not (get-text-property 1 'display label))
+    (cl-letf (((symbol-function 'display-graphic-p) #'ignore))
+      (should (eq label (ghostel-fit-glyphs label 'mode-line))))))
+
+(ert-deftest ghostel-status-test-fit-glyphs-keeps-fitting-and-styled ()
+  "A glyph that fits stays as it is, and so does one with a `display' property."
+  (let ((fit (ghostel-status-test--with-fonts
+               (ghostel-fit-glyphs
+                (concat "×" (propertize "✅" 'display '(height 1.0)))
+                'mode-line))))
+    (should-not (get-text-property 0 'display fit))
+    (should (equal '(height 1.0) (get-text-property 1 'display fit)))))
+
+(ert-deftest ghostel-status-test-mode-line-fits-label ()
+  "A label taller than the mode line's font is scaled in `mode-line-process'."
+  (ghostel-status-test--with-mode-line
+    (let ((ghostel-status-mode-line-labels '((done . "✅%c"))))
+      (ghostel-status-test--with-fonts
+        (ghostel-status-test--report "done"))
+      (should (equal " ✅" ghostel--mode-line-status))
+      (should (get-text-property 1 'display ghostel--mode-line-status)))))
+
 (ert-deftest ghostel-status-test-mode-line-keeps-input-mode-tag ()
   "Status text composes with the input-mode tag in `mode-line-process'."
   (ghostel-status-test--with-mode-line

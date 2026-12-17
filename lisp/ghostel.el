@@ -2579,7 +2579,9 @@ Skips `force-mode-line-update' when the composed value is unchanged."
                             (and ghostel--mode-line-status
                                  (list ghostel--mode-line-status))
                             (and ghostel--password-mode-p
-                                 (propertize " 🔒Password" 'face 'warning)))))
+                                 (ghostel-fit-glyphs
+                                  (propertize " 🔒Password" 'face 'warning)
+                                  'mode-line)))))
          (new-val (pcase parts
                     ('() nil)
                     (`(,only) only)

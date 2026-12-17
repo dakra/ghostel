@@ -23,6 +23,7 @@
 (require 'compat)
 (require 'subr-x)
 
+(declare-function font-info "font.c" (name &optional frame))
 (declare-function alert "alert")
 (declare-function spinner-start "spinner")
 (declare-function spinner-stop "spinner")
@@ -121,7 +122,8 @@ and by `progress' for `working' with a percentage.  Values are
 records or terminals the label stands for, %c that number only when
 there are several, %x \" ×N\" only then.  A kind or `progress' without
 an entry uses the state's; a state without one shows nothing.  Each
-label is preceded by a space."
+label is preceded by a space.  A mode line scales a glyph taller than
+its font, as emoji often are, unless it has a `display' property."
   :type '(choice (const :tag "Emoji, words where they cannot show" emoji)
                  (const :tag "Words" words)
                  (alist :key-type symbol :value-type string))
@@ -435,6 +437,37 @@ libghostty reports `clear' for every record on RIS by itself."
 (defvar ghostel-status--spinner-available (locate-library "spinner")
   "Non-nil when spinner.el was on `load-path' at load time.")
 
+(defun ghostel-fit-glyphs (string face)
+  "Return STRING with the glyphs scaled that would make a line of FACE taller.
+A character with a `display' property keeps it."
+  (when-let* (((display-graphic-p))
+              (text (font-info (face-font face)))
+              (ascent (aref text 8))
+              (descent (aref text 9)))
+    (setq string (copy-sequence string))
+    (dotimes (i (length string))
+      (when-let* ((char (aref string i))
+                  ((> char 127))
+                  ((not (get-text-property i 'display string)))
+                  (font (face-font face nil char))
+                  (glyph (font-info font))
+                  (glyph-ascent (aref glyph 8))
+                  (glyph-descent (aref glyph 9))
+                  ((or (> glyph-ascent ascent) (> glyph-descent descent)))
+                  (size (aref glyph 2)))
+        (put-text-property
+         i (1+ i) 'display
+         ;; A line is its tallest ascent plus its tallest descent, so each
+         ;; side has to fit.  A whole pixel size, rounded down, is one Emacs
+         ;; cannot round up.  The form is relative to FACE: a number would
+         ;; follow the buffer's text scale.
+         `(height (* ,(/ (floor (* size (min (/ (float ascent) glyph-ascent)
+                                             (/ (float descent) glyph-descent))))
+                         (float size))
+                     height))
+         string))))
+  string)
+
 (defun ghostel-status--describe (entry records)
   "Return the message, title or app of the (ID . RECORD) ENTRY, or nil.
 An entry without an app inherits one from an ancestor in RECORDS."
@@ -535,7 +568,9 @@ lone root record working without a percentage runs a spinner when
       ;; Double each % for the mode line, keeping its text properties.
       (setq ghostel--mode-line-status
             (when-let* ((text (ghostel-status-label ghostel-program-status)))
-              (replace-regexp-in-string "%" (lambda (m) (concat m m)) text t t))))
+              (ghostel-fit-glyphs
+               (replace-regexp-in-string "%" (lambda (m) (concat m m)) text t t)
+               'mode-line))))
     (ghostel--mode-line-refresh)))
 
 
@@ -613,7 +648,7 @@ its `ghostel-status--indicator-item'."
                             (mapcar (lambda (buf)
                                       (ghostel-status--indicator-item buf states))
                                     (ghostel-status-buffers states))))))
-      (propertize text
+      (propertize (ghostel-fit-glyphs text 'mode-line)
                   'mouse-face 'mode-line-highlight
                   'local-map ghostel-status--indicator-map))))
 

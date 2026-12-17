@@ -4,6 +4,17 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `ghostel-fit-glyphs` scales the glyphs of a string that are taller than
+  the font of the line showing it, for packages that show program status
+  labels in a tab line or header line.
+
+### Fixed
+- An emoji status label and the password label keep the mode line at the
+  height of its font.  With an emoji font taller than the text font the
+  mode line grew while a label showed, so the terminal lost a row and the
+  program repainted each time a label came or went.
+
 ## [0.69.0] — 2026-12-16
 
 ### Added
