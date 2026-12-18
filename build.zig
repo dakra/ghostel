@@ -122,6 +122,7 @@ pub fn build(b: *std.Build) void {
     }
     if (target_os == .windows) {
         lib.root_module.linkSystemLibrary("kernel32", .{});
+        lib.root_module.linkSystemLibrary("ws2_32", .{});
     }
     if (android_libc) |libc| {
         // Support 16kb page sizes, required for Android 15+.
@@ -169,6 +170,7 @@ pub fn build(b: *std.Build) void {
             .{ .name = "stb_image_c", .module = stb_image_c },
         },
     });
+    if (target_os == .windows) tests_mod.linkSystemLibrary("ws2_32", .{});
     tests_mod.addIncludePath(b.path("vendor/stb"));
     tests_mod.addCSourceFile(.{ .file = b.path("src/stb_image.c") });
     const tests = b.addTest(.{ .root_module = tests_mod });

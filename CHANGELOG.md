@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- `ghostel-open-stream` streams a WebSocket connection into a bridged
+  terminal.  The native module opens the connection, over a Unix socket or
+  TCP, and reads it on a thread of its own, so no byte of the output becomes
+  a Lisp string.  A handler gets the server's first message, the messages
+  marked in the output and the reason the connection closed;
+  `ghostel-stream-accept`, `ghostel-stream-received`, `ghostel-stream-probe`
+  and `ghostel-close-stream` go with it.  This needs a native module built
+  from this version.
+
 ## [0.70.0] — 2026-12-30
 
 ### Added

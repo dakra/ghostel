@@ -304,6 +304,50 @@ to the lifecycle process returned by `ghostel-exec'; see
    "fixtures"
    (file-name-directory (locate-library "ghostel-test-helpers"))))
 
+(defun ghostel-test--snapshot-fixture ()
+  "Return the snapshot bytes of ghostty's testdata at the pinned commit.
+The snapshot has no title."
+  (with-temp-buffer
+    (insert-file-contents
+     (expand-file-name "snapshot-unknown-records-v1.hex"
+                       (ghostel-test--fixture-directory)))
+    (apply #'unibyte-string
+           (mapcar (lambda (byte) (string-to-number byte 16))
+                   (split-string
+                    (replace-regexp-in-string "#.*" "" (buffer-string)))))))
+
+(defun ghostel-test--crc32c (bytes)
+  "Return the CRC32C of the unibyte string BYTES."
+  (let ((crc #xffffffff))
+    (mapc (lambda (byte)
+            (setq crc (logxor crc byte))
+            (dotimes (_ 8)
+              (setq crc (logxor (ash crc -1)
+                                (if (= 1 (logand crc 1)) #x82f63b78 0)))))
+          bytes)
+    (logxor crc #xffffffff)))
+
+(defun ghostel-test--titled-snapshot-fixture (title)
+  "Return the bytes of `ghostel-test--snapshot-fixture' with TITLE set."
+  (let* ((snapshot (ghostel-test--snapshot-fixture))
+         (title (encode-coding-string title 'utf-8-unix))
+         (u32 (lambda (n)
+                (apply #'unibyte-string
+                       (mapcar (lambda (shift) (logand (ash n shift) 255))
+                               '(0 -8 -16 -24)))))
+         ;; The terminal record: a tag, the payload's length and its CRC,
+         ;; then the payload, which ends with the length of the title.
+         (start (string-search "\1\0\x90\3\0\0" snapshot))
+         (end (+ start 10 #x390))
+         (payload (concat (substring snapshot (+ start 10) (- end 4))
+                          (funcall u32 (length title)) title))
+         (head (concat "\1\0" (funcall u32 (length payload)))))
+    (concat (substring snapshot 0 start)
+            head
+            (funcall u32 (ghostel-test--crc32c (concat head payload)))
+            payload
+            (substring snapshot end))))
+
 (defconst ghostel-test--raw-echo-script
   (string-join
    '("import os, sys"
