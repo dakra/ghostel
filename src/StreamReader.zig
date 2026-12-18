@@ -13,6 +13,7 @@ const NativeProcess = @import("NativeProcess.zig");
 const RefCount = @import("RefCount.zig").RefCount;
 const Socket = @import("Socket.zig");
 const StreamDecoder = @import("StreamDecoder.zig");
+const Tls = @import("Tls.zig");
 const WebSocket = @import("WebSocket.zig");
 
 const EventWriter = NativeProcess.EventWriter;
@@ -31,6 +32,10 @@ const keepalive_payload = "ghostel";
 
 pub const Params = struct {
     endpoint: Socket.Endpoint,
+    /// Speak TLS over the connection, which is to a TCP host.
+    tls: bool,
+    /// A PEM file of roots for TLS, see `Tls.Options`.
+    ca_file: ?[]const u8,
     resource: []const u8,
     host: []const u8,
     protocol: []const u8,
@@ -89,6 +94,8 @@ probe: std.atomic.Value(bool) = .init(false),
 
 // The rest belongs to the thread.
 socket: ?Socket = null,
+/// Set once the TLS handshake is done.
+tls: ?*Tls = null,
 /// The WebSocket is open: closing takes a close frame.
 upgraded: bool = false,
 frames: WebSocket.FrameReader = .{},
@@ -118,6 +125,8 @@ pub fn spawn(alloc: Allocator, io: std.Io, term: *GhostelTerm, params: Params, e
             .unix => |path| .{ .unix = try a.dupe(u8, path) },
             .tcp => |tcp| .{ .tcp = .{ .host = try a.dupeSentinel(u8, tcp.host, 0), .port = tcp.port } },
         },
+        .tls = params.tls,
+        .ca_file = if (params.ca_file) |path| try a.dupe(u8, path) else null,
         .resource = try a.dupe(u8, params.resource),
         .host = try a.dupe(u8, params.host),
         .protocol = try a.dupe(u8, params.protocol),
@@ -247,6 +256,9 @@ fn run(self: *Self) void {
             .close => self.sendClose(self.peer_status),
             else => {},
         };
+        if (self.tls) |tls| tls.end(.in(self.io, 0)) catch |err| {
+            log.debug("ghostel: Failed to end the TLS connection: {s}", .{@errorName(err)});
+        };
         socket.shutdown();
         socket.close();
     }
@@ -260,13 +272,28 @@ fn run(self: *Self) void {
 
 fn session(self: *Self) End {
     const deadline: Deadline = .in(self.io, self.params.timeout_ms);
-    self.socket = Socket.connect(self.params.endpoint, &self.wake, deadline) catch |err| return switch (err) {
-        error.Woken => .stopped,
+    self.socket = Socket.connect(self.params.endpoint, &self.wake, deadline) catch |err| return connectEnd(err);
+    if (self.params.tls) self.startTls(deadline) catch |err| return connectEnd(err);
+    self.open(deadline) catch |err| return endOf(err);
+    self.stream() catch |err| return endOf(err);
+}
+
+/// Before the connection is made, only a stop wakes the thread.
+fn connectEnd(err: anyerror) End {
+    return switch (err) {
+        error.Woken, error.Stopped => .stopped,
         error.Timeout => .timeout,
         else => .{ .connect = @errorName(err) },
     };
-    self.open(deadline) catch |err| return endOf(err);
-    self.stream() catch |err| return endOf(err);
+}
+
+fn startTls(self: *Self, deadline: Deadline) !void {
+    const tls = try Tls.create(self.arena.allocator(), &self.socket.?, &self.stop);
+    try tls.handshake(self.alloc, self.io, .{
+        .host = self.params.endpoint.tcp.host,
+        .ca_file = self.params.ca_file,
+    }, deadline);
+    self.tls = tls;
 }
 
 fn endOf(err: anyerror) End {
@@ -491,7 +518,8 @@ fn read(self: *Self, deadline: Deadline) !bool {
         self.start = 0;
         self.end = 0;
     }
-    const n = self.socket.?.read(self.buf[self.end..], deadline) catch |err| switch (err) {
+    const dest = self.buf[self.end..];
+    const n = (if (self.tls) |tls| tls.read(dest, deadline) else self.socket.?.read(dest, deadline)) catch |err| switch (err) {
         error.Woken => {
             try self.woken();
             return false;
@@ -504,6 +532,7 @@ fn read(self: *Self, deadline: Deadline) !bool {
 }
 
 fn writeAll(self: *Self, data: []const u8, deadline: Deadline) !void {
+    if (self.tls) |tls| return tls.writeAll(data, deadline);
     var rest = data;
     while (rest.len > 0) {
         const n = self.socket.?.write(rest, deadline) catch |err| switch (err) {
@@ -541,7 +570,7 @@ fn sendClose(self: *Self, status: ?u16) void {
         WebSocket.encodeClose(&out, s, self.mask())
     else
         WebSocket.encodeFrame(&out, .close, "", self.mask());
-    _ = self.socket.?.write(frame, .in(self.io, 0)) catch |err| {
+    self.writeAll(frame, .in(self.io, 0)) catch |err| {
         log.debug("ghostel: Failed to send a close frame: {s}", .{@errorName(err)});
     };
 }
@@ -564,31 +593,40 @@ fn formsValue(env: emacs.Env, alloc: Allocator, events: std.ArrayList(u8)) emacs
 pub const emacs_functions = [_]emacs.FunctionEntry{
     .{
         .name = "ghostel--stream-open",
-        .arity = .{ 12, 12 },
+        .arity = .{ 13, 13 },
         .doc =
         \\Open a WebSocket connection whose output is parsed into TERM.
         \\
         \\ADDRESS is the path of a Unix socket when PORT is nil, and a host
         \\otherwise.  TIMEOUT and KEEPALIVE are in milliseconds, KEEPALIVE nil
-        \\for none.  PIPE gets a byte when `ghostel--stream-take' has forms or
-        \\the terminal has new output.  TERM must have no open connection.
-        \\See `ghostel-open-stream' for the rest.
+        \\for none.  TLS non-nil means TLS with a host; a string is a PEM file
+        \\of the roots to read in place of the system's.  PIPE gets a byte
+        \\when `ghostel--stream-take' has forms or the terminal has new
+        \\output.  TERM must have no open connection.  See
+        \\`ghostel-open-stream' for the rest.
         \\
-        \\(ghostel--stream-open TERM PIPE ADDRESS PORT RESOURCE HOST PROTOCOL HELLO TIMEOUT KEEPALIVE SNAPSHOT RESUME)
+        \\(ghostel--stream-open TERM PIPE ADDRESS PORT RESOURCE HOST PROTOCOL HELLO TIMEOUT KEEPALIVE SNAPSHOT RESUME TLS)
         ,
         .impl = struct {
             pub fn call(env: emacs.Env, _: isize, args: [*c]emacs.Value) !emacs.Value {
                 const term = try termOf(env, args[0]);
                 const alloc = term.alloc;
-                var bufs: [5]?[]u8 = @splat(null);
+                var bufs: [6]?[]u8 = @splat(null);
                 defer for (bufs) |buf| if (buf) |b| alloc.free(b);
                 const address = try env.extractStringAlloc(alloc, args[2], &bufs[0]);
                 const port: ?u16 = if (env.isNil(args[3]))
                     null
                 else
                     std.math.cast(u16, env.cast(i64, args[3])) orelse return error.InvalidPort;
+                const tls = env.isNotNil(args[12]);
+                if (tls and port == null) return error.TlsNeedsHost;
                 try term.openStream(.{
                     .endpoint = if (port) |p| .{ .tcp = .{ .host = address, .port = p } } else .{ .unix = address },
+                    .tls = tls,
+                    .ca_file = if (!tls or env.eq(args[12], env.t()))
+                        null
+                    else
+                        try env.extractStringAlloc(alloc, args[12], &bufs[5]),
                     .resource = try env.extractStringAlloc(alloc, args[4], &bufs[1]),
                     .host = try env.extractStringAlloc(alloc, args[5], &bufs[2]),
                     .protocol = try env.extractStringAlloc(alloc, args[6], &bufs[3]),

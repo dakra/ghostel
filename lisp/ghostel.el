@@ -799,7 +799,7 @@ to nil to disable the regex fallback entirely (OSC 133 only)."
 (declare-function ghostel--restore-snapshot "ghostel-module" (term data))
 (declare-function ghostel--stream-open "ghostel-module"
                   (term pipe address port resource host protocol hello
-                        timeout keepalive snapshot resume))
+                        timeout keepalive snapshot resume tls))
 (declare-function ghostel--stream-close "ghostel-module" (term))
 (declare-function ghostel--stream-take "ghostel-module" (term))
 (declare-function ghostel--stream-data "ghostel-module" (term))
@@ -1658,6 +1658,10 @@ Nil without an open connection.")
 (defvar ghostel--stream-dispatching nil
   "The buffers whose stream events are being evaluated.")
 
+(defvar ghostel--stream-ca-file nil
+  "A PEM file of the roots a TLS stream reads in place of the system's.
+On Windows a chain to one of the system's roots is accepted as well.")
+
 (cl-defun ghostel-open-stream (endpoint resource protocol hello handler
                                         &key host (timeout 10) keepalive
                                         snapshot resume)
@@ -1666,16 +1670,21 @@ Return at once; a failure to connect arrives as a `closed' event.  A
 connection of the terminal that is still open is closed first, without
 an event.
 
-ENDPOINT is the path of a Unix socket, or (tcp HOST PORT) with HOST a
-name or a numeric address.  RESOURCE is the request target, PROTOCOL the
-WebSocket subprotocol to ask for.  HELLO is a unibyte string, sent as one
-binary message once the WebSocket is open.
+ENDPOINT is the path of a Unix socket, or (tcp NAME PORT) with NAME a
+host name or a numeric address.  (tls NAME PORT) is the same over TLS:
+the server's certificate must be valid for NAME and chain to one of the
+system's root certificates.  That check is incomplete, see the manual,
+so use it only in a network that authenticates its hosts.  RESOURCE is
+the request target, PROTOCOL the WebSocket subprotocol to ask for.  HELLO
+is a unibyte string, sent as one binary message once the WebSocket is
+open.
 
-HOST is the Host header; by default HOST:PORT of ENDPOINT, and localhost
-for a Unix socket.  TIMEOUT, in seconds, limits connecting, the handshake
-and the server's first message together, and the wait for anything to
-arrive after a ping.  After KEEPALIVE seconds without receiving anything
-the stream sends a ping; nil sends none.
+HOST is the Host header; by default NAME:PORT of ENDPOINT with an IPv6
+address in brackets, NAME alone for TLS on port 443, and localhost for a
+Unix socket.  TIMEOUT, in seconds, limits connecting, the handshakes and
+the server's first message together, and the wait for anything to arrive
+after a ping.  After KEEPALIVE seconds without receiving anything the
+stream sends a ping; nil sends none.
 
 SNAPSHOT non-nil means that a new stream starts with a libghostty
 snapshot, for a terminal that has seen no output.  RESUME non-nil
@@ -1691,7 +1700,8 @@ HANDLER is called in the terminal's buffer with an event and its data:
   it, a unibyte string, when the output before them is parsed.  The
   stream goes on when HANDLER returns.
 `closed' and the reason, when the connection ended otherwise than by
-  `ghostel-close-stream': (connect TEXT), (handshake TEXT), (timeout),
+  `ghostel-close-stream': (connect TEXT), also for a failed TLS
+  handshake, (handshake TEXT) for a refused WebSocket, (timeout),
   (close STATUS TEXT) for the server's close frame with STATUS nil if
   it has none, (eof), (error TEXT) for a failed read or write, or
   (invalid TEXT) for a server that broke the WebSocket protocol, a
@@ -1714,14 +1724,21 @@ a terminal with a process and for a module without streams."
   (cl-check-type host (or null string))
   (cl-check-type timeout number)
   (cl-check-type keepalive (or null number))
-  (pcase-let ((`(,address ,port ,default-host)
+  (pcase-let ((`(,address ,port ,default-host ,tls)
                (pcase endpoint
                  ((pred stringp)
-                  (list (expand-file-name endpoint) nil "localhost"))
-                 (`(tcp ,(and (pred stringp) name) ,(and (pred integerp) port))
-                  (list name port
-                        (format (if (string-search ":" name) "[%s]:%d" "%s:%d")
-                                name port)))
+                  (list (expand-file-name endpoint) nil "localhost" nil))
+                 (`(,(and (or 'tcp 'tls) kind) ,(and (pred stringp) name)
+                    ,(and (pred integerp) port))
+                  (let ((tls (eq kind 'tls))
+                        (name-part (if (string-search ":" name)
+                                       (format "[%s]" name)
+                                     name)))
+                    (list name port
+                          (if (and tls (= port 443))
+                              name-part
+                            (format "%s:%d" name-part port))
+                          tls)))
                  (_ (error "Ghostel: unsupported stream endpoint %S"
                            endpoint)))))
     (ghostel-close-stream)
@@ -1737,7 +1754,10 @@ a terminal with a process and for a module without streams."
             (ghostel--stream-open
              ghostel--term pipe address port resource (or host default-host)
              protocol hello (round (* 1000 timeout))
-             (and keepalive (round (* 1000 keepalive))) snapshot resume)
+             (and keepalive (round (* 1000 keepalive))) snapshot resume
+             (and tls (if ghostel--stream-ca-file
+                          (expand-file-name ghostel--stream-ca-file)
+                        t)))
             (setq ghostel--stream-pipe pipe))
         (unless ghostel--stream-pipe
           (delete-process pipe)

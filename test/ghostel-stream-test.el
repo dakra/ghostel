@@ -3,7 +3,8 @@
 ;;; Commentary:
 
 ;; A bridged terminal whose output the native module reads from a
-;; WebSocket connection, tested against a server in this Emacs.
+;; WebSocket connection, tested against a server in this Emacs.  For TLS
+;; a Python process in front of that server speaks it.
 
 ;;; Code:
 
@@ -125,14 +126,42 @@ mask."
   (when (string-prefix-p "connection broken" status)
     (ghostel-stream-test--server-event conn 'eof nil)))
 
-(defun ghostel-stream-test--listen (plan &optional tcp)
+(defun ghostel-stream-test--tls-front (port cut)
+  "Start a TLS server in front of the TCP server at PORT; return its port.
+Its certificate is the fixture's, valid for 127.0.0.1.  CUT non-nil
+means that it ends a connection without a close notify."
+  (let* ((fixtures (ghostel-test--fixture-directory))
+         (output "")
+         (front (make-process
+                 :name "ghostel-stream-test-tls"
+                 :command `(,(ghostel-test--python)
+                            ,(expand-file-name "tls_front.py" fixtures)
+                            ,(expand-file-name "tls-cert.pem" fixtures)
+                            ,(expand-file-name "tls-key.pem" fixtures)
+                            ,(number-to-string port)
+                            ,@(and cut '("cut")))
+                 :connection-type 'pipe
+                 :noquery t
+                 :filter (lambda (_front text)
+                           (setq output (concat output text))))))
+    (process-put front 'ghostel-stream-test t)
+    (ghostel-test--wait-until (lambda () (string-search "\n" output)) front)
+    (string-to-number output)))
+
+(defun ghostel-stream-test--listen (plan &optional kind)
   "Start a WebSocket server that runs PLAN and return its endpoint.
-The endpoint is a Unix socket, or with TCP non-nil a port of this host.
+The endpoint is a Unix socket, or a port of this host where Emacs has
+no Unix sockets.  With KIND `tcp' it is a port of this host, and with
+`tls' or `tls-cut' a TLS port, see `ghostel-stream-test--tls-front'.
 PLAN is called with a connection, an event and its data: `request' and
 the head of the upgrade request, the frame types `binary', `text',
 `ping', `pong' and `close' with their payload, `unmasked' for a frame
 without a mask, and `eof' when the client ended the connection."
-  (let* ((path (and (not tcp)
+  (let* ((kind (or kind
+                   (and (not (featurep 'make-network-process
+                                       '(:family local)))
+                        'tcp)))
+         (path (and (not kind)
                     (make-temp-name
                      (expand-file-name "ghostel-stream-"
                                        temporary-file-directory))))
@@ -144,22 +173,32 @@ without a mask, and `eof' when the client ended the connection."
                         :filter #'ghostel-stream-test--server-filter
                         :sentinel #'ghostel-stream-test--server-sentinel
                         :plist (list 'plan plan 'ghostel-stream-test t)
-                        (if tcp
+                        (if kind
                             '(:host "127.0.0.1" :service t)
-                          (list :family 'local :service path)))))
-    (or path (list 'tcp "127.0.0.1" (process-contact server :service)))))
+                          (list :family 'local :service path))))
+         (port (and kind (process-contact server :service))))
+    (pcase kind
+      ('nil path)
+      ('tcp (list 'tcp "127.0.0.1" port))
+      (_ (list 'tls "127.0.0.1"
+               (ghostel-stream-test--tls-front port (eq kind 'tls-cut)))))))
 
-(defun ghostel-stream-test--call-with-server (plan tcp body)
+(defun ghostel-stream-test--call-with-server (plan kind body)
   "Call BODY in a bridged terminal with the endpoint of a server of PLAN.
-TCP is as for `ghostel-stream-test--listen'."
+KIND is as for `ghostel-stream-test--listen'.  A TLS stream trusts the
+certificate of the server's fixture."
   (let* ((ghostel-stream-test--log nil)
          (ghostel-stream-test--events nil)
-         (endpoint (ghostel-stream-test--listen plan tcp))
+         (ghostel--stream-ca-file
+          (expand-file-name "tls-cert.pem" (ghostel-test--fixture-directory)))
          (buffer (ghostel-make-terminal " *ghostel-stream-test*"
-                                        :size '(40 . 10))))
+                                        :size '(40 . 10)))
+         endpoint)
     (unwind-protect
-        (with-current-buffer buffer
-          (funcall body endpoint))
+        (progn
+          (setq endpoint (ghostel-stream-test--listen plan kind))
+          (with-current-buffer buffer
+            (funcall body endpoint)))
       (when (buffer-live-p buffer)
         (kill-buffer buffer))
       (dolist (process (process-list))
@@ -170,8 +209,8 @@ TCP is as for `ghostel-stream-test--listen'."
 
 (defmacro ghostel-stream-test--with-server (plan &rest body)
   "Run BODY in a bridged terminal while a WebSocket server runs PLAN.
-`endpoint' is bound to the server's Unix socket.  See
-`ghostel-stream-test--listen' for PLAN."
+`endpoint' is bound to the server's endpoint.  See
+`ghostel-stream-test--listen' for it and for PLAN."
   (declare (indent 1))
   `(ghostel-stream-test--call-with-server
     ,plan nil (lambda (endpoint) (ignore endpoint) ,@body)))
@@ -204,14 +243,15 @@ TCP is as for `ghostel-stream-test--listen'."
 
 (defun ghostel-stream-test--closed-by (endpoint plan &rest keys)
   "Return the `closed' data of a stream to a server of PLAN.
-The stream is opened with KEYS.  ENDPOINT non-nil is where it connects
-instead of to the server, and `tcp' makes that a TCP server."
-  (ghostel-stream-test--call-with-server
-   plan (eq endpoint 'tcp)
-   (lambda (served)
-     (apply #'ghostel-stream-test--open
-            (if (memq endpoint '(nil tcp)) served endpoint) keys)
-     (ghostel-stream-test--closed))))
+The stream is opened with KEYS.  ENDPOINT is the server's kind, see
+`ghostel-stream-test--listen', or where the stream connects instead of
+to the server."
+  (let ((kind (symbolp endpoint)))
+    (ghostel-stream-test--call-with-server
+     plan (and kind endpoint)
+     (lambda (served)
+       (apply #'ghostel-stream-test--open (if kind served endpoint) keys)
+       (ghostel-stream-test--closed)))))
 
 ;;; Tests
 
@@ -239,8 +279,12 @@ instead of to the server, and `tcp' makes that a TCP server."
                      ghostel-stream-test--events))
       (should (= (+ (length snapshot) (length output))
                  (ghostel-stream-received)))
-      (should (string-match-p "\\`GET /data HTTP/1.1\r\nHost: localhost\r\n"
-                              (ghostel-stream-test--logged 'request)))
+      (should (string-prefix-p
+               (format "GET /data HTTP/1.1\r\nHost: %s\r\n"
+                       (if (stringp endpoint)
+                           "localhost"
+                         (format "127.0.0.1:%d" (nth 2 endpoint))))
+               (ghostel-stream-test--logged 'request)))
       (should (string-match-p "\r\nSec-WebSocket-Protocol: test.v1\\(\r\\|\\'\\)"
                               (ghostel-stream-test--logged 'request)))
       (should-not (string-match-p "Origin"
@@ -477,62 +521,69 @@ instead of to the server, and `tcp' makes that a TCP server."
       (should (equal '(close nil "") (ghostel-stream-test--closed)))
       (should (equal "after" ghostel-title)))))
 
+(defun ghostel-stream-test--resumed (kind stream cut)
+  "Return how STREAM ends when its connection is cut after CUT bytes.
+The stream starts with a snapshot, is served by a server of KIND and
+resumed at its count.  The value is that count, the terminal's text and
+title, the final count and the events but `open'."
+  (let (resumed-at)
+    (ghostel-stream-test--call-with-server
+     (lambda (conn event data)
+       (pcase event
+         ('request (ghostel-stream-test--upgrade conn data))
+         ('binary
+          (process-send-string conn (ghostel-stream-test--binary "W"))
+          (if (equal data "HELLO")
+              (progn
+                (process-send-string
+                 conn (ghostel-stream-test--binary (substring stream 0 cut) 11))
+                (delete-process conn))
+            (process-send-string
+             conn
+             (concat (ghostel-stream-test--binary
+                      (substring stream (string-to-number data)))
+                     (ghostel-stream-test--close)))))))
+     kind
+     (lambda (endpoint)
+       (ghostel-stream-test--open endpoint :snapshot t)
+       (should (equal '(eof) (ghostel-stream-test--closed)))
+       (setq resumed-at (ghostel-stream-received))
+       (setq ghostel-stream-test--events
+             (assq-delete-all 'closed ghostel-stream-test--events))
+       (ghostel-open-stream
+        endpoint "/data" "test.v1" (number-to-string resumed-at)
+        #'ghostel-stream-test--handler :resume t :snapshot t)
+       (should (equal '(close nil "") (ghostel-stream-test--closed)))
+       (list resumed-at
+             (ghostel-test--terminal-text)
+             ghostel-title
+             (ghostel-stream-received)
+             (seq-remove (lambda (event) (eq (car event) 'open))
+                         ghostel-stream-test--events))))))
+
+(defun ghostel-stream-test--resume-stream ()
+  "Return a stream with a snapshot, output and messages for a resume test."
+  (concat (ghostel-test--snapshot-fixture) "\r\nab\e[1mcd\e[0m"
+          ghostel-stream-test--marker "first\e\\"
+          "ef\e]2;title\e\\gh"
+          ghostel-stream-test--marker "second\e\\ij"))
+
 (ert-deftest ghostel-test-stream-resume-after-cut ()
   "A stream cut anywhere and resumed at its count ends like an uncut one."
   :tags '(native)
   (let* ((snapshot (ghostel-test--snapshot-fixture))
-         (stream (concat snapshot "\r\nab\e[1mcd\e[0m"
-                         ghostel-stream-test--marker "first\e\\"
-                         "ef\e]2;title\e\\gh"
-                         ghostel-stream-test--marker "second\e\\ij"))
+         (stream (ghostel-stream-test--resume-stream))
          (offsets (append (number-sequence 0 (length snapshot) 149)
                           (number-sequence (length snapshot)
                                            (length stream))))
-         (run (lambda (cut)
-                (let (resumed-at)
-                  (ghostel-stream-test--with-server
-                      (lambda (conn event data)
-                        (pcase event
-                          ('request (ghostel-stream-test--upgrade conn data))
-                          ('binary
-                           (process-send-string
-                            conn (ghostel-stream-test--binary "W"))
-                           (if (equal data "HELLO")
-                               (progn
-                                 (process-send-string
-                                  conn (ghostel-stream-test--binary
-                                        (substring stream 0 cut) 11))
-                                 (delete-process conn))
-                             (process-send-string
-                              conn
-                              (concat (ghostel-stream-test--binary
-                                       (substring stream
-                                                  (string-to-number data)))
-                                      (ghostel-stream-test--close)))))))
-                    (ghostel-stream-test--open endpoint :snapshot t)
-                    (should (equal '(eof) (ghostel-stream-test--closed)))
-                    (setq resumed-at (ghostel-stream-received))
-                    (setq ghostel-stream-test--events
-                          (assq-delete-all 'closed
-                                           ghostel-stream-test--events))
-                    (ghostel-open-stream
-                     endpoint "/data" "test.v1" (number-to-string resumed-at)
-                     #'ghostel-stream-test--handler :resume t :snapshot t)
-                    (should (equal '(close nil "")
-                                   (ghostel-stream-test--closed)))
-                    (list resumed-at
-                          (ghostel-test--terminal-text)
-                          ghostel-title
-                          (ghostel-stream-received)
-                          (seq-remove (lambda (event) (eq (car event) 'open))
-                                      ghostel-stream-test--events))))))
-         (uncut (funcall run (length stream))))
+         (uncut (ghostel-stream-test--resumed nil stream (length stream))))
     (should (equal (list (length stream) "title" (length stream)
                          '((closed close nil "") (message . "second")
                            (message . "first") (snapshot)))
                    (cons (car uncut) (cddr uncut))))
     (dolist (cut offsets)
-      (should (equal (cons cut (cdr uncut)) (funcall run cut))))))
+      (should (equal (cons cut (cdr uncut))
+                     (ghostel-stream-test--resumed nil stream cut))))))
 
 (ert-deftest ghostel-test-stream-close-keeps-unhandled-message ()
   "A message that a closed connection left unhandled comes with the resume."
@@ -661,14 +712,18 @@ instead of to the server, and `tcp' makes that a TCP server."
        (should (string-match-p "\r\nHost: rex.example\r\n"
                                (ghostel-stream-test--logged 'request)))))))
 
-(ert-deftest ghostel-test-stream-closed-connect ()
-  "A socket that cannot be connected closes the stream with the reason."
-  :tags '(native)
+(ert-deftest ghostel-test-stream-closed-connect-unix ()
+  "A Unix socket that does not exist closes the stream with the reason."
+  :tags '(native posix)
   (should (equal '(connect "FileNotFound")
                  (ghostel-stream-test--closed-by
                   (expand-file-name "ghostel-stream-none"
                                     temporary-file-directory)
-                  #'ignore)))
+                  #'ignore))))
+
+(ert-deftest ghostel-test-stream-closed-connect ()
+  "A port that nothing listens on closes the stream with the reason."
+  :tags '(native)
   (let* ((server (make-network-process :name "ghostel-stream-test-port"
                                        :server t :host "127.0.0.1"
                                        :service t :noquery t))
@@ -731,35 +786,42 @@ instead of to the server, and `tcp' makes that a TCP server."
       (should (equal '(close nil "") (ghostel-stream-test--closed)))
       (should (= 3 pings)))))
 
+(defun ghostel-stream-test--check-probe (kind)
+  "Check a probe that is answered and one that is not, on a server of KIND."
+  (let ((timeout (* 0.3 ghostel-test--timeout-scale))
+        answer)
+    (ghostel-stream-test--call-with-server
+     (lambda (conn event data)
+       (pcase event
+         ('request (ghostel-stream-test--upgrade conn data))
+         ('binary (process-send-string
+                   conn (concat (ghostel-stream-test--binary "W")
+                                (ghostel-stream-test--binary "x"))))
+         ('ping (when answer
+                  (process-send-string
+                   conn (ghostel-stream-test--frame 10 data))))))
+     kind
+     (lambda (endpoint)
+       (ghostel-stream-test--open endpoint :timeout timeout)
+       (ghostel-test--wait-until
+        (lambda () (equal "x" (ghostel-test--terminal-text))))
+       (setq answer t)
+       (ghostel-stream-probe)
+       (ghostel-stream-test--logged 'ping)
+       (let ((end (+ (float-time) timeout 0.2)))
+         (while (< (float-time) end)
+           (accept-process-output nil 0.05)))
+       (should-not (assq 'closed ghostel-stream-test--events))
+       (setq answer nil
+             ghostel-stream-test--log nil)
+       (ghostel-stream-probe)
+       (should (equal '(timeout) (ghostel-stream-test--closed)))
+       (should (assq 'ping ghostel-stream-test--log))))))
+
 (ert-deftest ghostel-test-stream-probe ()
   "A probe pings at once and times out unless something arrives."
   :tags '(native)
-  (let (answer)
-    (ghostel-stream-test--with-server
-        (lambda (conn event data)
-          (pcase event
-            ('request (ghostel-stream-test--upgrade conn data))
-            ('binary (process-send-string
-                      conn (concat (ghostel-stream-test--binary "W")
-                                   (ghostel-stream-test--binary "x"))))
-            ('ping (when answer
-                     (process-send-string
-                      conn (ghostel-stream-test--frame 10 data))))))
-      (ghostel-stream-test--open endpoint :timeout 0.3)
-      (ghostel-test--wait-until
-       (lambda () (equal "x" (ghostel-test--terminal-text))))
-      (setq answer t)
-      (ghostel-stream-probe)
-      (ghostel-stream-test--logged 'ping)
-      (let ((end (+ (float-time) 0.5)))
-        (while (< (float-time) end)
-          (accept-process-output nil 0.05)))
-      (should-not (assq 'closed ghostel-stream-test--events))
-      (setq answer nil
-            ghostel-stream-test--log nil)
-      (ghostel-stream-probe)
-      (should (equal '(timeout) (ghostel-stream-test--closed)))
-      (should (assq 'ping ghostel-stream-test--log)))))
+  (ghostel-stream-test--check-probe nil))
 
 (ert-deftest ghostel-test-stream-closed-close-and-eof ()
   "The server's close frame and the end of the connection close the stream."
@@ -924,44 +986,50 @@ instead of to the server, and `tcp' makes that a TCP server."
       (should (equal "\x03\xe8" (ghostel-stream-test--logged 'close)))
       (ghostel-stream-test--logged 'eof))))
 
-(ert-deftest ghostel-test-stream-several-at-once ()
-  "Streams of several terminals each feed their own."
-  :tags '(native)
+(defun ghostel-stream-test--check-several (kind)
+  "Check that four streams to a server of KIND each feed their terminal."
   (let ((output (lambda (name) (mapconcat (lambda (n) (format "%s-%d" name n))
                                           (number-sequence 1 400) "\r\n")))
         buffers)
-    (ghostel-stream-test--with-server
-        (lambda (conn event data)
-          (pcase event
-            ('request (ghostel-stream-test--upgrade conn data))
-            ('binary (process-send-string
-                      conn (concat (ghostel-stream-test--binary "W")
-                                   (ghostel-stream-test--binary
-                                    (funcall output data) 1000)
-                                   (ghostel-stream-test--close))))))
-      (unwind-protect
-          (progn
-            (dolist (name '("one" "two" "three" "four"))
-              (with-current-buffer
-                  (ghostel-make-terminal
-                   (format " *ghostel-stream-test-%s*" name) :size '(40 . 10))
-                (push (current-buffer) buffers)
-                (setq-local ghostel-stream-test--name name)
-                (ghostel-open-stream
-                 endpoint "/data" "test.v1" name
-                 (lambda (event _data)
-                   (pcase event
-                     ('open (ghostel-stream-accept))
-                     ('closed (setq-local ghostel-stream-test--done t)))))))
-            (dolist (buffer buffers)
-              (with-current-buffer buffer
-                (ghostel-test--wait-until
-                 (lambda () (bound-and-true-p ghostel-stream-test--done)))
-                (should (equal (string-replace
-                                "\r" "" (funcall output
-                                                 ghostel-stream-test--name))
-                               (ghostel-test--terminal-text))))))
-        (mapc #'kill-buffer buffers)))))
+    (ghostel-stream-test--call-with-server
+     (lambda (conn event data)
+       (pcase event
+         ('request (ghostel-stream-test--upgrade conn data))
+         ('binary (process-send-string
+                   conn (concat (ghostel-stream-test--binary "W")
+                                (ghostel-stream-test--binary
+                                 (funcall output data) 1000)
+                                (ghostel-stream-test--close))))))
+     kind
+     (lambda (endpoint)
+       (unwind-protect
+           (progn
+             (dolist (name '("one" "two" "three" "four"))
+               (with-current-buffer
+                   (ghostel-make-terminal
+                    (format " *ghostel-stream-test-%s*" name) :size '(40 . 10))
+                 (push (current-buffer) buffers)
+                 (setq-local ghostel-stream-test--name name)
+                 (ghostel-open-stream
+                  endpoint "/data" "test.v1" name
+                  (lambda (event _data)
+                    (pcase event
+                      ('open (ghostel-stream-accept))
+                      ('closed (setq-local ghostel-stream-test--done t)))))))
+             (dolist (buffer buffers)
+               (with-current-buffer buffer
+                 (ghostel-test--wait-until
+                  (lambda () (bound-and-true-p ghostel-stream-test--done)))
+                 (should (equal (string-replace
+                                 "\r" "" (funcall output
+                                                  ghostel-stream-test--name))
+                                (ghostel-test--terminal-text))))))
+         (mapc #'kill-buffer buffers))))))
+
+(ert-deftest ghostel-test-stream-several-at-once ()
+  "Streams of several terminals each feed their own."
+  :tags '(native)
+  (ghostel-stream-test--check-several nil))
 
 (ert-deftest ghostel-test-stream-open-errors ()
   "Opening a stream signals an error for what cannot have one."
@@ -969,8 +1037,9 @@ instead of to the server, and `tcp' makes that a TCP server."
   (ghostel-stream-test--with-server #'ignore
     (let ((ghostel--process t))
       (should-error (ghostel-stream-test--open endpoint)))
-    (should-error (ghostel-stream-test--open '(tls "localhost" 443)))
+    (should-error (ghostel-stream-test--open '(udp "localhost" 443)))
     (should-error (ghostel-stream-test--open '(tcp "localhost" "80")))
+    (should-error (ghostel-stream-test--open '(tls "localhost")))
     (should-error (ghostel-stream-test--open endpoint :timeout nil))
     (should-error (ghostel-open-stream endpoint "/data" "test.v1" "HELLO" nil))
     (should-not ghostel--stream-pipe)
@@ -978,6 +1047,158 @@ instead of to the server, and `tcp' makes that a TCP server."
     (ghostel-stream-probe)
     (ghostel-stream-accept "m")
     (ghostel-close-stream)))
+
+(ert-deftest ghostel-test-stream-tls ()
+  "A stream over TLS ends like one without it."
+  :tags '(native)
+  (let* ((snapshot (ghostel-test--snapshot-fixture))
+         ;; Both longer than two TLS records.  The HELLO's frame is one
+         ;; output buffer of the TLS client and 16607 bytes: more than a
+         ;; buffer encrypts (16601) and no more than it holds (16645).
+         (hello (make-string 33200 ?h))
+         (output (concat (mapconcat (lambda (n)
+                                      (format "\e[H\e[2Jround %d %s" n
+                                              (make-string 90 ?x)))
+                                    (number-sequence 1 400))
+                         ghostel-stream-test--marker "note\e\\"
+                         "\e]2;title\e\\ end"))
+         (expected (with-current-buffer
+                       (ghostel-make-terminal " *ghostel-stream-test-ref*"
+                                              :size '(40 . 10))
+                     (ghostel-restore-snapshot snapshot)
+                     (ghostel-write-output
+                      (string-replace (concat ghostel-stream-test--marker
+                                              "note\e\\")
+                                      "" output))
+                     (prog1 (ghostel-test--terminal-text)
+                       (kill-buffer)))))
+    (ghostel-stream-test--call-with-server
+     (ghostel-stream-test--answering
+      (ghostel-stream-test--binary "WELCOME")
+      (ghostel-stream-test--binary (concat snapshot output) 30000)
+      (ghostel-stream-test--close 1000))
+     'tls
+     (lambda (endpoint)
+       (ghostel-open-stream endpoint "/data" "test.v1" hello
+                            #'ghostel-stream-test--handler :snapshot t)
+       (should (equal '(close 1000 "") (ghostel-stream-test--closed)))
+       (should (equal expected (ghostel-test--terminal-text)))
+       (should (equal "title" ghostel-title))
+       (should (equal '((closed close 1000 "") (message . "note") (snapshot)
+                        (open . "WELCOME"))
+                      ghostel-stream-test--events))
+       (should (= (+ (length snapshot) (length output))
+                  (ghostel-stream-received)))
+       (should (string-match-p
+                (format "\\`GET /data HTTP/1.1\r\nHost: 127.0.0.1:%d\r\n"
+                        (nth 2 endpoint))
+                (ghostel-stream-test--logged 'request)))
+       (should (equal hello (ghostel-stream-test--logged 'binary)))
+       ;; The answer to the server's close frame, then the end.
+       (should (equal "\x03\xe8" (ghostel-stream-test--logged 'close)))
+       (ghostel-stream-test--logged 'eof)))))
+
+(ert-deftest ghostel-test-stream-tls-default-host ()
+  "The Host header of a TLS stream leaves the port 443 out."
+  :tags '(native)
+  (ghostel-stream-test--with-server #'ignore
+    (let (seen)
+      (cl-letf (((symbol-function 'ghostel--stream-open)
+                 (lambda (&rest args)
+                   (push (list (nth 5 args) (nth 12 args)) seen)
+                   (error "Not opened"))))
+        (dolist (endpoint '((tls "rex.example" 443) (tls "rex.example" 8443)
+                            (tls "::1" 443) (tcp "rex.example" 443)))
+          (should-error (ghostel-stream-test--open endpoint)))
+        (let ((ghostel--stream-ca-file nil))
+          (should-error
+           (ghostel-stream-test--open '(tls "rex.example" 443)))))
+      (should (equal `(("rex.example" t)
+                       ("rex.example:443" nil)
+                       ("[::1]" ,ghostel--stream-ca-file)
+                       ("rex.example:8443" ,ghostel--stream-ca-file)
+                       ("rex.example" ,ghostel--stream-ca-file))
+                     seen)))))
+
+(ert-deftest ghostel-test-stream-tls-resume-after-cut ()
+  "A TLS stream cut with or without a close notify resumes like any other."
+  :tags '(native)
+  (let* ((snapshot (ghostel-test--snapshot-fixture))
+         (stream (ghostel-stream-test--resume-stream))
+         (uncut (ghostel-stream-test--resumed nil stream (length stream))))
+    (dolist (kind '(tls tls-cut))
+      (dolist (cut (list 0 (/ (length snapshot) 2) (+ (length snapshot) 9)
+                         (- (length stream) 1) (length stream)))
+        (should (equal (cons cut (cdr uncut))
+                       (ghostel-stream-test--resumed kind stream cut)))))))
+
+(ert-deftest ghostel-test-stream-tls-several-at-once ()
+  "TLS streams of several terminals each feed their own."
+  :tags '(native)
+  (ghostel-stream-test--check-several 'tls))
+
+(ert-deftest ghostel-test-stream-tls-probe ()
+  "A probe wakes a TLS stream out of its read and leaves it readable."
+  :tags '(native)
+  (ghostel-stream-test--check-probe 'tls))
+
+(ert-deftest ghostel-test-stream-tls-closed-connect ()
+  "A TLS handshake that fails closes the stream like a failed connection."
+  :tags '(native)
+  ;; A certificate that the system's roots do not vouch for.
+  (ghostel-stream-test--call-with-server
+   #'ignore 'tls
+   (lambda (endpoint)
+     (let ((ghostel--stream-ca-file nil))
+       (ghostel-stream-test--open endpoint))
+     (should (equal '(connect "TlsCertificateNotVerified")
+                    (ghostel-stream-test--closed)))))
+  ;; A certificate for another host.
+  (ghostel-stream-test--call-with-server
+   #'ignore 'tls
+   (lambda (endpoint)
+     (ghostel-stream-test--open (list 'tls "localhost" (nth 2 endpoint)))
+     (should (equal '(connect "CertificateHostMismatch")
+                    (ghostel-stream-test--closed)))))
+  ;; A server that does not speak TLS.
+  (let* ((server (make-network-process
+                  :name "ghostel-stream-test-plain" :server t
+                  :host "127.0.0.1" :service t :coding 'binary :noquery t
+                  :plist '(ghostel-stream-test t)
+                  ;; One answer, while the client still reads.
+                  :filter (lambda (conn _bytes)
+                            (unless (process-get conn 'answered)
+                              (process-put conn 'answered t)
+                              (process-send-string
+                               conn "HTTP/1.1 400 Bad Request\r\n\r\n")))))
+         (closed (ghostel-stream-test--closed-by
+                  (list 'tls "127.0.0.1" (process-contact server :service))
+                  #'ignore)))
+    (should (eq 'connect (car closed)))))
+
+(ert-deftest ghostel-test-stream-tls-handshake-ended ()
+  "A TLS handshake ends with the stream's timeout, a close and a killed buffer."
+  :tags '(native)
+  ;; These servers read the handshake's first message and stay silent.
+  (ghostel-stream-test--call-with-server
+   #'ignore 'tcp
+   (lambda (endpoint)
+     (ghostel-stream-test--open (cons 'tls (cdr endpoint)) :timeout 0.2)
+     (should (equal '(timeout) (ghostel-stream-test--closed)))))
+  (dolist (end (list #'ghostel-close-stream #'kill-buffer))
+    (ghostel-stream-test--call-with-server
+     #'ignore 'tcp
+     (lambda (endpoint)
+       (ghostel-stream-test--open (cons 'tls (cdr endpoint)))
+       (ghostel-test--wait-until
+        (lambda ()
+          (seq-some (lambda (process)
+                      (and (process-get process 'ghostel-stream-test)
+                           (process-get process 'buf)))
+                    (process-list))))
+       (funcall end)
+       (ghostel-stream-test--logged 'eof)
+       (should-not ghostel-stream-test--events)))))
 
 (provide 'ghostel-stream-test)
 ;;; ghostel-stream-test.el ends here

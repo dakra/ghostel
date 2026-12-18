@@ -2575,11 +2575,19 @@ A connection that ends otherwise than by =ghostel-close-stream= gives a
 The stream's state stays.  =ghostel-open-stream= with =:resume= continues it
 on a new connection, and =ghostel-stream-received= is the count of bytes for
 the server to go on from; the server's first message of a connection does
-not count.  =:timeout= limits connecting, the handshake and the first message
+not count.  =:timeout= limits connecting, the handshakes and the first message
 together, and =:keepalive= is the time without receiving anything after which
-the stream sends a ping.  There is no TLS: the endpoint is a Unix socket or a
-TCP address.  Killing the buffer, =ghostel-end-terminal= and
+the stream sends a ping.  Killing the buffer, =ghostel-end-terminal= and
 =ghostel-make-terminal= close the terminal's stream.
+
+The endpoint =(tls HOST PORT)= is a TCP connection with TLS.  The server's
+certificate must be valid for HOST and chain to one of the system's root
+certificates, and a TLS handshake that fails closes the stream with
+=(connect TEXT)=.  The check is that of Zig's standard library, which does
+not ask whether a certificate in the chain may sign other certificates.
+Whoever holds any certificate from a public authority can therefore pose as
+the server, so use =tls= only where the network authenticates its hosts
+already, as a VPN does.
 
 ** Project integration
 :properties:
