@@ -304,6 +304,17 @@ to the lifecycle process returned by `ghostel-exec'; see
    "fixtures"
    (file-name-directory (locate-library "ghostel-test-helpers"))))
 
+(defun ghostel-test--snapshot-fixture ()
+  "Return the snapshot bytes of ghostty's testdata at the pinned commit."
+  (with-temp-buffer
+    (insert-file-contents
+     (expand-file-name "snapshot-unknown-records-v1.hex"
+                       (ghostel-test--fixture-directory)))
+    (apply #'unibyte-string
+           (mapcar (lambda (byte) (string-to-number byte 16))
+                   (split-string
+                    (replace-regexp-in-string "#.*" "" (buffer-string)))))))
+
 (defconst ghostel-test--raw-echo-script
   (string-join
    '("import os, sys"

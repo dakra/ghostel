@@ -15,14 +15,15 @@ const Backend = switch (builtin.os.tag) {
     .windows => @import("ConPtyProcess.zig"),
     else => @import("PosixPtyProcess.zig"),
 };
-const EventWriter = Backend.EventWriter;
+pub const EventWriter = Backend.EventWriter;
 pub const ChildProcess = Backend.ChildProcess;
 
 const Self = @This();
 
 const log = std.log.scoped(.NativeProcessHandler);
 const cancellation_poll_interval: std.Io.Duration = .fromMilliseconds(20);
-var active_readers: std.atomic.Value(usize) = .init(0);
+/// Reader threads still running, counted in debug builds.
+pub var active_readers: std.atomic.Value(usize) = .init(0);
 
 pub const ChannelFd = EventWriter.Fd;
 pub const ProcessParams = backend_types.ProcessParams;
@@ -207,7 +208,7 @@ pub fn foregroundPgid(self: *Self) !?i32 {
 // Overflow flushing may release the terminal lock. Arguments must remain
 // valid and unchanged while Emacs accesses the terminal.
 pub fn effect(self: *Self, comptime func: []const u8, args: anytype) void {
-    self.effectFallible(func, args) catch |err| {
+    writeLispForm(self, func, args) catch |err| {
         log.err("ghostel: Failed to write to event pipe: {s}", .{@errorName(err)});
     };
 }
@@ -216,44 +217,45 @@ pub fn replicaName(self: *Self) [*:0]const u8 {
     return self.replica_name.ptr;
 }
 
-fn effectFallible(self: *Self, comptime func: []const u8, args: anytype) !void {
-    try self.writeEvent("(");
-    try self.writeEvent(func);
+/// Write the Lisp form (FUNC ARGS...) with SINK's `writeEvent`.
+pub fn writeLispForm(sink: anytype, comptime func: []const u8, args: anytype) !void {
+    try sink.writeEvent("(");
+    try sink.writeEvent(func);
     inline for (@typeInfo(@TypeOf(args)).@"struct".field_names) |field_name| {
-        try self.writeEvent(" ");
-        try self.writeEventLispValue(@field(args, field_name));
+        try sink.writeEvent(" ");
+        try writeLispValue(sink, @field(args, field_name));
     }
-    try self.writeEvent(")");
+    try sink.writeEvent(")");
 }
 
-fn writeEventLispValue(self: *Self, val: anytype) !void {
+fn writeLispValue(sink: anytype, val: anytype) !void {
     const T = @TypeOf(val);
     const ty = @typeInfo(T);
     switch (ty) {
-        .pointer => try self.writeEventLispString(val),
-        .optional => if (val) |v| try self.writeEventLispValue(v) else try self.writeEvent("nil"),
-        .int => try self.writeEventLispNumber(val),
+        .pointer => try writeLispString(sink, val),
+        .optional => if (val) |v| try writeLispValue(sink, v) else try sink.writeEvent("nil"),
+        .int => try writeLispNumber(sink, val),
         else => @compileError(std.fmt.comptimePrint("Non-supported type: {}", .{T})),
     }
 }
 
-fn writeEventLispNumber(self: *Self, val: anytype) !void {
+fn writeLispNumber(sink: anytype, val: anytype) !void {
     var buf: [1024]u8 = undefined;
     const str = try std.mem.printSentinel(&buf, "{}", .{val}, 0);
-    try self.writeEvent(str);
+    try sink.writeEvent(str);
 }
 
-fn writeEventLispString(self: *Self, str: []const u8) !void {
-    try self.writeEvent("\"");
+fn writeLispString(sink: anytype, str: []const u8) !void {
+    try sink.writeEvent("\"");
     for (str) |ch| {
         switch (ch) {
-            '\\' => try self.writeEvent("\\\\"),
-            '\n' => try self.writeEvent("\\n"),
-            '"' => try self.writeEvent("\\\""),
-            else => try self.writeEvent(&[_]u8{ch}),
+            '\\' => try sink.writeEvent("\\\\"),
+            '\n' => try sink.writeEvent("\\n"),
+            '"' => try sink.writeEvent("\\\""),
+            else => try sink.writeEvent(&[_]u8{ch}),
         }
     }
-    try self.writeEvent("\"");
+    try sink.writeEvent("\"");
 }
 
 fn run(self: *Self) void {

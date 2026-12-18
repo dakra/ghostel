@@ -797,6 +797,17 @@ to nil to disable the regex fallback entirely (OSC 133 only)."
 (declare-function ghostel--redraw "ghostel-module"
                   (term &optional full force-sync))
 (declare-function ghostel--restore-snapshot "ghostel-module" (term data))
+(declare-function ghostel--stream-open "ghostel-module"
+                  (term pipe address port resource host protocol hello
+                        timeout keepalive snapshot resume))
+(declare-function ghostel--stream-close "ghostel-module" (term))
+(declare-function ghostel--stream-take "ghostel-module" (term))
+(declare-function ghostel--stream-data "ghostel-module" (term))
+(declare-function ghostel--stream-accept "ghostel-module" (term marker))
+(declare-function ghostel--stream-continue "ghostel-module" (term))
+(declare-function ghostel--stream-restore "ghostel-module" (term))
+(declare-function ghostel--stream-received "ghostel-module" (term))
+(declare-function ghostel--stream-probe "ghostel-module" (term))
 (declare-function ghostel--set-bold-config "ghostel-module")
 (declare-function ghostel--set-default-colors "ghostel-module")
 (declare-function ghostel--set-palette "ghostel-module")
@@ -1557,6 +1568,7 @@ and nothing installed here, so a process filter can call this."
 Its client's functions are called no more and input typed in line mode
 is dropped.  The buffer stays as a read-only snapshot, with mouse and
 focus reports off, until `ghostel-make-terminal'."
+  (ghostel-close-stream)
   (when (eq ghostel--input-mode 'line)
     (ghostel--leave-input-mode t))
   (setq ghostel--pty-out-function nil
@@ -1623,6 +1635,10 @@ Call this before the terminal has seen any output."
   (let ((inhibit-read-only t)
         (inhibit-modification-hooks t))
     (ghostel--restore-snapshot ghostel--term data))
+  (ghostel--after-restore))
+
+(defun ghostel--after-restore ()
+  "Bring the buffer up to date with a snapshot restored into its terminal."
   ;; The snapshot's size stays; this reapplies the cell size in pixels.
   (ghostel--set-size-with-cell-dims ghostel--term
                                     ghostel--term-rows ghostel--term-cols)
@@ -1630,6 +1646,204 @@ Call this before the terminal has seen any output."
   (ghostel--apply-bold-config ghostel--term)
   (setq ghostel--force-next-redraw t)
   (ghostel--invalidate))
+
+;; A stream is the output of a bridged terminal that the native module
+;; reads itself, from a WebSocket connection, on a thread of its own.
+
+(defvar-local ghostel--stream-pipe nil
+  "The pipe that wakes Emacs for this terminal's stream connection.
+Its `ghostel--stream-handler' is the HANDLER of `ghostel-open-stream'.
+Nil without an open connection.")
+
+(defvar ghostel--stream-dispatching nil
+  "The buffers whose stream events are being evaluated.")
+
+(cl-defun ghostel-open-stream (endpoint resource protocol hello handler
+                                        &key host (timeout 10) keepalive
+                                        snapshot resume)
+  "Open a WebSocket connection and stream it into this bridged terminal.
+Return at once; a failure to connect arrives as a `closed' event.  A
+connection of the terminal that is still open is closed first, without
+an event.
+
+ENDPOINT is the path of a Unix socket, or (tcp HOST PORT) with HOST a
+name or a numeric address.  RESOURCE is the request target, PROTOCOL the
+WebSocket subprotocol to ask for.  HELLO is a unibyte string, sent as one
+binary message once the WebSocket is open.
+
+HOST is the Host header; by default HOST:PORT of ENDPOINT, and localhost
+for a Unix socket.  TIMEOUT, in seconds, limits connecting, the handshake
+and the server's first message together, and the wait for anything to
+arrive after a ping.  After KEEPALIVE seconds without receiving anything
+the stream sends a ping; nil sends none.
+
+SNAPSHOT non-nil means that a new stream starts with a libghostty
+snapshot, for a terminal that has seen no output.  RESUME non-nil
+continues the stream of the terminal's previous connection, with its
+marker and its count of bytes, and ignores SNAPSHOT.
+
+HANDLER is called in the terminal's buffer with an event and its data:
+`open' and the server's first message, a unibyte string.  The stream
+  reads nothing more until `ghostel-stream-accept'.
+`snapshot' and nil, when the stream's snapshot is restored into the
+  terminal.  The stream goes on when HANDLER returns.
+`message' and the bytes between the stream's marker and the ST after
+  it, a unibyte string, when the output before them is parsed.  The
+  stream goes on when HANDLER returns.
+`closed' and the reason, when the connection ended otherwise than by
+  `ghostel-close-stream': (connect TEXT), (handshake TEXT), (timeout),
+  (close STATUS TEXT) for the server's close frame with STATUS nil if
+  it has none, (eof), (error TEXT) for a failed read or write, or
+  (invalid TEXT) for a server that broke the WebSocket protocol, a
+  first message or a snapshot record that is too long, and a snapshot
+  that was refused.  A stream closed as invalid cannot be resumed.
+Events arrive in the order of the stream, also when HANDLER waits for
+process output.  While the stream waits for HANDLER or to be accepted
+it reads nothing, and answers no ping.
+
+The terminal's replies to the output are dropped.  Signal an error for
+a terminal with a process and for a module without streams."
+  (unless (fboundp 'ghostel--stream-open)
+    (error "Ghostel: the native module has no streams"))
+  (unless (and ghostel--term (not ghostel--process))
+    (error "Ghostel: a stream needs a terminal without a process"))
+  (cl-check-type resource string)
+  (cl-check-type protocol string)
+  (cl-check-type hello string)
+  (cl-check-type handler function)
+  (cl-check-type host (or null string))
+  (cl-check-type timeout number)
+  (cl-check-type keepalive (or null number))
+  (pcase-let ((`(,address ,port ,default-host)
+               (pcase endpoint
+                 ((pred stringp)
+                  (list (expand-file-name endpoint) nil "localhost"))
+                 (`(tcp ,(and (pred stringp) name) ,(and (pred integerp) port))
+                  (list name port
+                        (format (if (string-search ":" name) "[%s]:%d" "%s:%d")
+                                name port)))
+                 (_ (error "Ghostel: unsupported stream endpoint %S"
+                           endpoint)))))
+    (ghostel-close-stream)
+    (let ((pipe (make-pipe-process :name "ghostel-stream"
+                                   :buffer (current-buffer)
+                                   :coding 'binary
+                                   :filter #'ghostel--stream-filter
+                                   :sentinel #'ignore
+                                   :noquery t)))
+      (process-put pipe 'ghostel--stream-handler handler)
+      (unwind-protect
+          (progn
+            (ghostel--stream-open
+             ghostel--term pipe address port resource (or host default-host)
+             protocol hello (round (* 1000 timeout))
+             (and keepalive (round (* 1000 keepalive))) snapshot resume)
+            (setq ghostel--stream-pipe pipe))
+        (unless ghostel--stream-pipe
+          (delete-process pipe)
+          (ghostel--stream-close ghostel--term)))
+      (add-hook 'kill-buffer-hook #'ghostel--stream-kill-buffer nil t)
+      nil)))
+
+(defun ghostel-stream-accept (&optional marker)
+  "Let this terminal's stream go on after its `open' event.
+MARKER is a unibyte string that introduces a message in the output, and
+the empty string for none.  Nil keeps the stream's marker, which a new
+stream has none of."
+  (when ghostel--stream-pipe
+    (ghostel--stream-accept ghostel--term marker)))
+
+(defun ghostel-stream-received ()
+  "Return the number of bytes this terminal's stream has taken.
+It counts from the stream's beginning over all its connections: the
+snapshot, the output, the messages and what is held back of a message
+that is cut, but not the server's first message of a connection."
+  (ghostel--stream-received ghostel--term))
+
+(defun ghostel-stream-probe ()
+  "Send a ping on this terminal's stream connection now.
+The connection ends with (timeout) unless something arrives within its
+TIMEOUT.  Do nothing without an open connection, while a ping is
+unanswered and while the stream waits for its handler or to be accepted."
+  (when ghostel--stream-pipe
+    (ghostel--stream-probe ghostel--term)))
+
+(defun ghostel-close-stream ()
+  "Close this terminal's stream connection, if it has one.
+The stream then feeds the terminal no more and its handler is not called
+again.  Its state stays, for `ghostel-stream-received' and a later
+`ghostel-open-stream' with RESUME."
+  (when-let* ((pipe ghostel--stream-pipe))
+    (setq ghostel--stream-pipe nil)
+    (unwind-protect
+        ;; The effects of the output that the connection has parsed, and
+        ;; a redraw for that output.
+        (when ghostel--term
+          (ghostel--events-filter
+           pipe (decode-coding-string
+                 (or (ghostel--stream-close ghostel--term) "") 'utf-8-unix)))
+      (delete-process pipe))))
+
+(defun ghostel--stream-kill-buffer ()
+  "Close the stream of this buffer, which is being killed."
+  (when ghostel--stream-pipe
+    ;; The connection's effects are of no use to it.
+    (set-process-buffer ghostel--stream-pipe nil)
+    (ghostel-close-stream)))
+
+(defun ghostel--stream-filter (pipe _output)
+  "Evaluate the forms that the stream connection of PIPE has queued.
+A call from within that evaluation leaves them to it, which keeps the
+stream's order when a handler waits for process output."
+  (let ((buffer (process-buffer pipe)))
+    (when (and (buffer-live-p buffer)
+               (not (memq buffer ghostel--stream-dispatching)))
+      (let ((ghostel--stream-dispatching
+             (cons buffer ghostel--stream-dispatching))
+            forms)
+        (with-current-buffer buffer
+          ;; A handler that kills the buffer leaves another one current.
+          (while (and (buffer-live-p buffer)
+                      ghostel--stream-pipe
+                      (setq forms (ghostel--stream-take ghostel--term)))
+            (ghostel--events-filter ghostel--stream-pipe
+                                    (decode-coding-string forms 'utf-8-unix)))))
+      ;; A redraw may wait for process output.  A call from within that
+      ;; wait finds nothing left to this one, so it must not be turned away.
+      (when (buffer-live-p buffer)
+        (with-current-buffer buffer
+          (ghostel--invalidate))))))
+
+(defun ghostel--stream-event (event &rest data)
+  "Hand EVENT of this terminal's stream connection, with DATA, to its handler.
+The connection queues this call; see `ghostel-open-stream'."
+  (when-let* ((pipe ghostel--stream-pipe)
+              (handler (process-get pipe 'ghostel--stream-handler))
+              (term ghostel--term))
+    (pcase event
+      ("open" (funcall handler 'open (ghostel--stream-data term)))
+      ("message"
+       (unwind-protect
+           (funcall handler 'message (ghostel--stream-data term))
+         (ghostel--stream-continue term)))
+      ("snapshot"
+       (if-let* ((refusal (condition-case err
+                              (let ((inhibit-read-only t)
+                                    (inhibit-modification-hooks t))
+                                (ghostel--stream-restore term)
+                                nil)
+                            (error (error-message-string err)))))
+           (progn
+             (ghostel-close-stream)
+             (funcall handler 'closed (list 'invalid refusal)))
+         (unwind-protect
+             (progn
+               (ghostel--after-restore)
+               (funcall handler 'snapshot nil))
+           (ghostel--stream-continue term))))
+      ("closed"
+       (ghostel-close-stream)
+       (funcall handler 'closed (cons (intern (car data)) (cdr data)))))))
 
 
 ;;; Key sending
@@ -4095,9 +4309,11 @@ still live."
            ;; Other events are Lisp forms generated by native terminal callbacks.
            ((and (buffer-live-p buffer) event)
             (with-current-buffer buffer
+              ;; A quit, as from a prompt of EVENT, must not drop the
+              ;; events after it.
               (condition-case err
                   (eval event t)
-                (error
+                ((error quit)
                  (message "ghostel: error handling event %S: %S"
                           event err)))))))
         (setq offset next)))
@@ -5304,9 +5520,11 @@ leaving the input.  See `ghostel-point-leave-input-mode'."
   "Signal a `user-error' while the buffer's terminal process is live.
 A mode change runs `kill-all-local-variables', wiping the buffer-locals
 the native module and PTY depend on; once the process is dead the mode
-may change freely (`ghostel-compile' finalize relies on this)."
+may change freely (`ghostel-compile' finalize relies on this).  A stream
+of the terminal is closed."
   (when (process-live-p ghostel--process)
     (user-error "Cannot change major mode in a live ghostel buffer"))
+  (ghostel-close-stream)
   (ghostel--top-pad-set 0))
 
 ;; Like `term-mode': the buffer is not for ordinary text editing, and
@@ -5560,6 +5778,7 @@ spawn after initialization.  With BRIDGED non-nil none will be, and
       (cancel-timer ghostel--plain-link-detection-timer))
     (ghostel--clear-plain-link-detection-bounds)
     (ghostel-status--clear "")
+    (ghostel-close-stream)
     (setq ghostel--term nil
           ghostel--term-rows nil
           ghostel--term-cols nil

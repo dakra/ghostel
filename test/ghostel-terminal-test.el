@@ -780,18 +780,6 @@ state from the wrong buffer after feeding output to the native module."
       (should (string-match-p "\\`a.b$" (buffer-substring-no-properties
                                         (point-min) (line-end-position)))))))
 
-(defun ghostel-test--snapshot-fixture ()
-  "Return the snapshot bytes of ghostty's testdata at the pinned commit."
-  (with-temp-buffer
-    (insert-file-contents
-     (expand-file-name "fixtures/snapshot-unknown-records-v1.hex"
-                       (file-name-directory
-                        (locate-library "ghostel-terminal-test"))))
-    (apply #'unibyte-string
-           (mapcar (lambda (byte) (string-to-number byte 16))
-                   (split-string
-                    (replace-regexp-in-string "#.*" "" (buffer-string)))))))
-
 (ert-deftest ghostel-test-snapshot-restore ()
   "A snapshot restores the screen and the terminal keeps accepting output."
   :tags '(native)

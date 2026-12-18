@@ -11,6 +11,9 @@ test {
     _ = @import("RefCount.zig");
     _ = @import("input.zig");
     _ = @import("handler.zig");
+    _ = @import("Socket.zig");
+    _ = @import("WebSocket.zig");
+    _ = @import("StreamDecoder.zig");
     if (builtin.os.tag == .windows) {
         _ = @import("ConPtyProcess.zig");
     } else {

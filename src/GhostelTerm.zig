@@ -22,6 +22,8 @@ const WinSize = @import("backend_types.zig").WinSize;
 const ChannelFd = NativeProcess.ChannelFd;
 const ProcessParams = NativeProcess.ProcessParams;
 const pty_utils = @import("pty_utils.zig");
+const StreamDecoder = @import("StreamDecoder.zig");
+const StreamReader = @import("StreamReader.zig");
 
 const Self = @This();
 
@@ -44,6 +46,15 @@ pty_size: WinSize = .{ .cols = 0, .rows = 0 },
 color_scheme: gt.device_status.ColorScheme = .dark,
 /// Name and version answered to XTVERSION; null answers libghostty's default.
 xtversion: ?[]u8 = null,
+/// Decoder of the terminal's stream, which outlives the stream's connections.
+stream_decoder: StreamDecoder,
+/// The stream's open connection.
+stream_reader: ?*StreamReader = null,
+/// The connection whose thread is parsing stream output: it takes the
+/// effects, and the terminal's replies are dropped.
+stream_feeding: ?*StreamReader = null,
+/// Whether Emacs knows of stream output that it has not redrawn.
+stream_dirty: bool = false,
 
 /// Create a new terminal with the given dimensions and scrollback.
 pub fn init(
@@ -67,6 +78,7 @@ pub fn init(
         .options = opts,
         .renderer = undefined,
         .stream = undefined,
+        .stream_decoder = .{ .alloc = alloc },
     };
     errdefer term.terminal.deinit(alloc);
 
@@ -81,12 +93,18 @@ pub fn init(
 /// Release Emacs ownership without waiting for native event delivery.
 pub fn deinit(self: *Self) void {
     self.killNativeProcess();
+    if (self.detachStream()) |reader| {
+        reader.requestStop();
+        reader.refcount.release();
+    }
     self.refcount.release();
 }
 
 pub fn destroy(self: *Self) void {
     std.debug.assert(self.process == null);
+    std.debug.assert(self.stream_reader == null);
 
+    self.stream_decoder.deinit();
     self.renderer.deinit();
     self.stream.deinit();
     self.terminal.deinit(self.alloc);
@@ -100,6 +118,7 @@ pub fn redraw(self: *Self, force_full: bool, force_sync: bool) !bool {
     const report: ?gt.size_report.Size = blk: {
         try self.lock();
         defer self.unlock();
+        self.stream_dirty = false;
 
         // The renderer's size adds the cell size, which a font change alters alone.
         const pre_size = .{ self.terminal.cols, self.terminal.rows, self.renderer.size };
@@ -190,6 +209,7 @@ pub fn ptyWrite(self: *Self, data: []const u8) !void {
 }
 
 pub fn ptyWriteFromTerminal(self: *Self, data: []const u8) void {
+    if (self.stream_feeding != null) return;
     self.ptyWrite(data) catch {};
 }
 
@@ -239,7 +259,8 @@ pub fn restoreSnapshot(self: *Self, env: emacs.Env, data: []const u8) !void {
     }
 }
 
-pub fn effect(_: *Self, comptime func: []const u8, args: anytype) void {
+pub fn effect(self: *Self, comptime func: []const u8, args: anytype) void {
+    if (self.stream_feeding) |reader| return reader.effect(func, args);
     if (emacs.current_env) |env| {
         _ = env.f(
             "ghostel--defer",
@@ -413,6 +434,35 @@ pub fn killNativeProcess(self: *Self) void {
     }
 }
 
+/// Open a connection that parses its output into the terminal, which has
+/// none.  Its events go to PIPE.  Unless RESUMING a new stream begins, with
+/// a snapshot first if SNAPSHOT.
+pub fn openStream(
+    self: *Self,
+    params: StreamReader.Params,
+    env: emacs.Env,
+    pipe: emacs.Value,
+    snapshot: bool,
+    resuming: bool,
+) !void {
+    try self.lock();
+    defer self.unlock();
+    if (self.process != null) return error.TerminalHasProcess;
+    if (self.stream_reader != null) return error.StreamOpen;
+    if (!resuming) self.stream_decoder.reset(snapshot);
+    self.stream_dirty = false;
+    self.stream_reader = try StreamReader.spawn(self.alloc, self.io, self, params, env.openChannel(pipe));
+}
+
+/// Take the stream's connection from the terminal, which its thread feeds
+/// no more.  The caller owns the returned reference.
+pub fn detachStream(self: *Self) ?*StreamReader {
+    self.mutex.lockUncancelable(self.io);
+    defer self.unlock();
+    defer self.stream_reader = null;
+    return self.stream_reader;
+}
+
 pub fn isPasswordMode(self: *Self) !bool {
     if (self.process) |process| {
         return pty_utils.isPasswordMode(process.replicaName());
@@ -446,6 +496,7 @@ pub fn initModule(allocator: Allocator, io: std.Io, env: emacs.Env) !void {
     module_alloc = allocator;
     module_io = io;
     env.registerFunctions(&emacs_functions);
+    env.registerFunctions(&StreamReader.emacs_functions);
     temp_dir = try env.extractString(env.f("temporary-file-directory", .{}), &temp_dir_buf);
 }
 

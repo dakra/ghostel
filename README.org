@@ -2522,6 +2522,65 @@ count as typed: the mark, the input mode and the scroll position stay.
 reads it, a path or a name such as =pwsh.exe=, or nil while the client does not
 know the shell.
 
+*** Streams
+:properties:
+:custom_id: terminal-streams
+:end:
+#+cindex: stream
+#+cindex: WebSocket
+#+findex: ghostel-open-stream
+#+findex: ghostel-stream-accept
+#+findex: ghostel-stream-received
+#+findex: ghostel-stream-probe
+#+findex: ghostel-close-stream
+
+A bridged terminal can take its output from a WebSocket connection that the
+native module opens itself and reads on a thread of its own.  No byte of the
+output becomes a Lisp string, and Emacs is woken only to redraw and for the
+stream's events:
+
+#+begin_src emacs-lisp
+(ghostel-open-stream
+ "/run/mux/server.sock"                  ; a Unix socket, or (tcp HOST PORT)
+ "/data" "mux.v1" my-hello               ; request target, subprotocol, first message
+ (lambda (event data)
+   (pcase event
+     ('open                              ; DATA is the server's first message
+      (ghostel-stream-accept "\e_mux;")) ; the marker of messages in the output
+     ('message (my-handle-message data)) ; the bytes between the marker and ST
+     ('closed (my-reconnect data))))     ; DATA tells why the connection ended
+ :snapshot t)                            ; the stream starts with a snapshot
+#+end_src
+
+| =ghostel-open-stream=     | Opens the connection and returns at once; the stream's events go to its handler. |
+| =ghostel-stream-accept=   | Lets the stream go on after its =open= event and names the marker of its messages. |
+| =ghostel-stream-received= | The number of bytes the stream has taken, for the server to resume it from.      |
+| =ghostel-stream-probe=    | Sends a ping now, to find a dead connection within the stream's timeout.         |
+| =ghostel-close-stream=    | Closes the connection; the handler is called no more.                            |
+
+The stream sends its HELLO argument as one binary message once the WebSocket
+is open, and hands the server's first message to the handler as the =open=
+event.  It reads nothing more until =ghostel-stream-accept=, so the handler
+can refuse the connection with =ghostel-close-stream=.  With =:snapshot= the
+stream's first bytes are a libghostty snapshot, restored before the =snapshot=
+event; everything after it is the terminal's output.  A sequence that starts
+with the stream's marker and ends with ST is not output: its bytes in between
+go to the handler as a =message= event, after the output before it is parsed
+and before any output after it.  The terminal's replies to the output are
+dropped.
+
+A connection that ends otherwise than by =ghostel-close-stream= gives a
+=closed= event with the reason: =(connect TEXT)=, =(handshake TEXT)=,
+=(timeout)=, =(close STATUS TEXT)=, =(eof)=, =(error TEXT)= or =(invalid TEXT)=.
+The stream's state stays.  =ghostel-open-stream= with =:resume= continues it
+on a new connection, and =ghostel-stream-received= is the count of bytes for
+the server to go on from; the server's first message of a connection does
+not count.  =:timeout= limits connecting, the handshake and the first message
+together, and =:keepalive= is the time without receiving anything after which
+the stream sends a ping.  There is no TLS: the endpoint is a Unix socket or a
+TCP address.  Killing the buffer, =ghostel-end-terminal= and
+=ghostel-make-terminal= close the terminal's stream.
+
 ** Project integration
 :properties:
 :custom_id: project-integration
