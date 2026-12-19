@@ -601,7 +601,8 @@ Without a graphic display the string comes back as it is."
           (ghostel--osc-progress "indeterminate" nil)
           (should (equal '((progress-bar)) starts))
           (should ghostel--spinner-active)
-          (should (equal '(":Char" spinner--mode-line-construct) mode-line-process))
+          (should (equal '(":Char" ("" spinner--mode-line-construct))
+                         mode-line-process))
           (ghostel--osc-progress "set" 75)
           (should (= 1 stops))
           (should-not ghostel--spinner-active)
@@ -620,6 +621,17 @@ Without a graphic display the string comes back as it is."
           (ghostel-status-test--report "clear")
           (should (= 3 stops))
           (should (equal ":Char" mode-line-process)))))))
+
+(ert-deftest ghostel-status-test-spinner-alone-and-before-password ()
+  "A lone or leading spinner is a list that starts with a string."
+  (with-temp-buffer
+    (setq ghostel--spinner-active t)
+    (ghostel--mode-line-refresh)
+    (should (equal '("" spinner--mode-line-construct) mode-line-process))
+    (setq ghostel--password-mode-p t)
+    (ghostel--mode-line-refresh)
+    (should (equal '(("" spinner--mode-line-construct) " 🔒Password")
+                   mode-line-process))))
 
 (ert-deftest ghostel-status-test-notify-on-transition-when-not-looked-at ()
   "Any record entering a notify state while unfocused notifies, once."
