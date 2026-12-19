@@ -20,6 +20,9 @@ All notable changes to this project will be documented in this file.
   height of its font.  With an emoji font taller than the text font the
   mode line grew while a label showed, so the terminal lost a row and the
   program repainted each time a label came or went.
+- The spinner for a working program is a list in `mode-line-process`.  As a
+  bare symbol it made spaceline signal an error on every redisplay, and in
+  semi-char mode it disappeared while the password label showed.
 
 ## [0.69.0] — 2026-12-16
 

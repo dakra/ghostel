@@ -2572,8 +2572,10 @@ A single active component is used directly, several form a list.
 Skips `force-mode-line-update' when the composed value is unchanged."
   (let* ((parts (delq nil
                       (list ghostel--mode-line-tag
+                            ;; A symbol leading the composed list would make
+                            ;; it a (SYMBOL THEN ELSE) conditional.
                             (and ghostel--spinner-active
-                                 'spinner--mode-line-construct)
+                                 '("" spinner--mode-line-construct))
                             ;; A bare string value is shown literally, a list
                             ;; element gets %-processed; a list keeps "%%" uniform.
                             (and ghostel--mode-line-status
