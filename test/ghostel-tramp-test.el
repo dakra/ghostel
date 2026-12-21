@@ -160,11 +160,24 @@ matching on TRAMP-launched ghostel remotes — this canary catches it."
         (ghostel-tramp-default-method nil)
         (tramp-default-method "ssh"))
     (ghostel--update-directory "file://remote-host/home/user")
-    (should (equal "/ssh:remote-host:/home/user/" default-directory)))
-  ;; ghostel-tramp-default-method takes precedence over tramp-default-method
+    (should (equal-including-properties "/ssh:remote-host:/home/user/"
+                                        default-directory)))
+  ;; An entry for the host in tramp-default-method-alist wins over the fallback
+  (let ((ghostel--last-directory nil)
+        (default-directory "/tmp/")
+        (ghostel-tramp-default-method nil)
+        (tramp-default-method-alist '(("\\`remote-host\\'" nil "sshx")))
+        (tramp-default-method "ssh"))
+    (ghostel--update-directory "file://remote-host/home/user")
+    (should (equal-including-properties "/sshx:remote-host:/home/user/"
+                                        default-directory))
+    (ghostel--update-directory "file://remote-host/home/other")
+    (should (equal "/sshx:remote-host:/home/other/" default-directory)))
+  ;; ghostel-tramp-default-method takes precedence over TRAMP's own choice
   (let ((ghostel--last-directory nil)
         (default-directory "/tmp/")
         (ghostel-tramp-default-method "rsync")
+        (tramp-default-method-alist '(("\\`remote-host\\'" nil "sshx")))
         (tramp-default-method "ssh"))
     (ghostel--update-directory "file://remote-host/home/user")
     (should (equal "/rsync:remote-host:/home/user/" default-directory)))

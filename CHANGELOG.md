@@ -14,6 +14,10 @@ All notable changes to this project will be documented in this file.
   wider than the window, such as those with an emoji no font covers,
   wrapped onto a second line and pushed the rows below them down.  Add
   `visual-line-mode` to `ghostel-mode-hook` to turn it on anyway.
+- Directory tracking honors `tramp-default-method-alist` when it builds a
+  TRAMP path for a host the shell reports, unless
+  `ghostel-tramp-default-method` is set.  TRAMP's own entries count too, so a
+  host named `ftp.*` gets the `ftp` method.
 
 ### Fixed
 - An emoji status label and the password label keep the mode line at the

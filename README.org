@@ -1235,9 +1235,9 @@ integration relies on.  To override, list the arguments explicitly after
 OSC 7 directory tracking is TRAMP-aware: when the shell reports a remote
 hostname, =default-directory= is set to the corresponding TRAMP path, reusing the
 existing TRAMP prefix (method, user, multi-hop) when available.  When no prefix
-exists, the method defaults to =tramp-default-method=; set
-=ghostel-tramp-default-method= to override it for ghostel specifically (e.g.
-="scp"=, or ="rpc"= with [[https://github.com/ArthurHeymans/emacs-tramp-rpc][emacs-tramp-rpc]]).
+exists, TRAMP picks the method for the host, from =tramp-default-method-alist= or
+else =tramp-default-method=; set =ghostel-tramp-default-method= to override it for
+ghostel specifically (e.g. ="scp"=, or ="rpc"= with [[https://github.com/ArthurHeymans/emacs-tramp-rpc][emacs-tramp-rpc]]).
 
 Remote terminals are supported for POSIX remotes reached through SSH-style TRAMP
 methods.  Windows remotes are not supported by this path: Ghostel's remote
@@ -1581,7 +1581,7 @@ tables below group them by area; defaults shown are the out-of-the-box values.
 | =ghostel-shell-integration=       | =t=           | Auto-inject shell integration (bash/zsh/fish/nushell).                                         |
 | =ghostel-tramp-shells=            | /(see above)/ | Shell to use per TRAMP method, with =login-shell= auto-detection.                                |
 | =ghostel-tramp-shell-integration= | =nil=         | Auto-inject shell integration for remote TRAMP sessions (=t=, =nil=, or a list of shells).         |
-| =ghostel-tramp-default-method=    | =nil=         | TRAMP method for new remote paths from OSC 7 (nil = =tramp-default-method=).                     |
+| =ghostel-tramp-default-method=    | =nil=         | TRAMP method for new remote paths from OSC 7 (nil = TRAMP's default for the host).             |
 | =ghostel-ssh-install-terminfo=    | =auto=        | Install =xterm-ghostty= terminfo on remote hosts.  =auto= follows =ghostel-tramp-shell-integration=. |
 
 ** Rendering and performance

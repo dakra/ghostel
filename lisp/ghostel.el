@@ -536,8 +536,9 @@ cadence.  Set to 0 to open the prompt immediately."
 When directory tracking (OSC 7) reports a hostname that does not match
 the local machine and `default-directory' has no existing remote prefix,
 this method is used to build the TRAMP path (e.g. \"/ssh:host:/path\").
-When nil, falls back to `tramp-default-method'."
-  :type '(choice (const :tag "Use tramp-default-method" nil)
+When nil, use the method TRAMP picks for the host, from
+`tramp-default-method-alist' or else `tramp-default-method'."
+  :type '(choice (const :tag "Use TRAMP's default for the host" nil)
                  string))
 
 (defcustom ghostel-keymap-exceptions
@@ -3776,7 +3777,9 @@ HOST is ignored when `default-directory' is remote; its prefix is reused."
     (if prefix
         (concat prefix path)
       (format "/%s:%s:%s"
-              (or ghostel-tramp-default-method tramp-default-method)
+              (or ghostel-tramp-default-method
+                  (substring-no-properties
+                   (tramp-find-method nil nil host)))
               host path))))
 
 (define-obsolete-function-alias 'ghostel--local-host-p
