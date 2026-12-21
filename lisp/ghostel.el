@@ -2197,8 +2197,8 @@ Nil also when the press is the click that focused the frame.  Read
 at release to tell a focus click from an interaction click.")
 
 (defvar-local ghostel--mouse-drag-button nil
-  "Button number held during an in-progress mouse-tracking drag.
-Nil when no drag is in progress.")
+  "Button number of a forwarded press whose release is still due.
+Nil when there is none.")
 
 (defvar-local ghostel--mouse-drag-last-cell nil
   "Last (ROW . COL) forwarded as a motion event during a drag.
@@ -2333,11 +2333,11 @@ Records the held button, enables Emacs motion events by setting the variable
 `track-mouse', and installs `ghostel--mouse-drag-map' as a transient map so
 each intermediate `mouse-movement' event is forwarded to the terminal by
 `ghostel--mouse-drag-motion'.  The map stays active across motion and scroll
-events; any other event ends the drag, normally the button release."
+events; any other event ends the drag, normally the button release.  The
+button stays recorded for the release handler."
   (setq ghostel--mouse-drag-button (ghostel--mouse-button-number event)
         ghostel--mouse-drag-last-cell nil)
-  (let ((old-track-mouse track-mouse)
-        (buffer (current-buffer)))
+  (let ((old-track-mouse track-mouse))
     (setq track-mouse 'dragging)
     (set-transient-map
      ghostel--mouse-drag-map
@@ -2348,12 +2348,7 @@ events; any other event ends the drag, normally the button release."
            (memq (event-basic-type last-command-event)
                  '( wheel-up wheel-down wheel-left wheel-right
                     mouse-4 mouse-5 mouse-6 mouse-7 touch-end))))
-     (lambda ()
-       (setq track-mouse old-track-mouse)
-       (when (buffer-live-p buffer)
-         (with-current-buffer buffer
-           (setq ghostel--mouse-drag-button nil
-                 ghostel--mouse-drag-last-cell nil)))))))
+     (lambda () (setq track-mouse old-track-mouse)))))
 
 (defun ghostel--mouse-drag-motion (event)
   "Forward mouse-movement EVENT as a motion event during a drag.
@@ -2379,7 +2374,9 @@ within the same cell so the PTY is not flooded with redundant motion."
   "Handle mouse button release EVENT for terminal mouse tracking.
 Return non-nil when the event was encoded and sent to the terminal."
   (interactive "e")
-  (when (or ghostel--mouse-drag-button
+  ;; A forwarded press gets its release in any input mode.
+  (when (or (prog1 ghostel--mouse-drag-button
+              (setq ghostel--mouse-drag-button nil))
             (ghostel--terminal-input-mode-p))
     (let* ((posn (event-end event))
            (col-row (ghostel--posn-cell posn))
@@ -2400,7 +2397,9 @@ with a release at the final position.  (Sending a release rather than a motion
 also matters for DEC mode 1000, which reports releases but never motion.)
 Return non-nil when the event was encoded and sent to the terminal."
   (interactive "e")
-  (when (or ghostel--mouse-drag-button
+  ;; A forwarded press gets its release in any input mode.
+  (when (or (prog1 ghostel--mouse-drag-button
+              (setq ghostel--mouse-drag-button nil))
             (ghostel--terminal-input-mode-p))
     (let* ((posn (event-end event))
            (col-row (ghostel--posn-cell posn))

@@ -1312,7 +1312,7 @@ drag by `ghostel--mouse-drag-motion')."
 It sets the variable `track-mouse' to `dragging', records the held
 button, and installs `ghostel--mouse-drag-map' as a transient map.  The
 captured `keep-pred' keeps the map across motion and scroll events only,
-and `on-exit' restores motion tracking and clears the state."
+and `on-exit' restores motion tracking and leaves the button recorded."
   :tags '(native)
   (let ((fake-event `(down-mouse-1 (,(selected-window) 1 (10 . 5) 0)))
         (captured-map nil)
@@ -1352,11 +1352,10 @@ and `on-exit' restores motion tracking and clears the state."
           (dolist (event `((mouse-1 ,posn) (drag-mouse-1 ,posn ,posn) ?a))
             (should-not (let ((last-command-event event))
                           (funcall captured-keep-pred)))))
-        ;; on-exit restores track-mouse and clears the drag state.
+        ;; on-exit restores track-mouse; the button waits for its release.
         (funcall captured-on-exit)
         (should-not track-mouse)
-        (should-not ghostel--mouse-drag-button)
-        (should-not ghostel--mouse-drag-last-cell)))))
+        (should (equal 1 ghostel--mouse-drag-button))))))
 
 (ert-deftest ghostel-test-mouse-drag-ends-after-buffer-death ()
   "Ending a drag restores the variable `track-mouse' after the buffer died."
@@ -1465,6 +1464,34 @@ Guards against stray movement events arriving outside a drag."
                 ((symbol-function 'process-live-p) (lambda (_p) t)))
         (ghostel--mouse-drag fake-event))
       (should (equal '(1 1 4 10 0) mouse-event-args)))))
+
+(ert-deftest ghostel-test-mouse-release-after-mode-switch-with-transient-map ()
+  "A forwarded press gets its release after a mid-drag mode switch.
+The transient map is the real one: it is torn down in
+`pre-command-hook', before the release handler runs."
+  (let ((posn `(,(selected-window) nil (10 . 5) 0))
+        (forwards nil)
+        (track-mouse nil)
+        (pre-command-hook nil)
+        (overriding-terminal-local-map nil))
+    (with-temp-buffer
+      (setq-local ghostel--term 'fake)
+      (setq-local ghostel--input-mode 'semi-char)
+      (cl-letf (((symbol-function 'ghostel--mouse-event)
+                 (lambda (_term action button &rest _)
+                   (push (list action button) forwards)
+                   t))
+                ((symbol-function 'select-window) #'ignore))
+        (ghostel--mouse-press `(down-mouse-1 ,posn))
+        (should (eq track-mouse 'dragging))
+        (setq ghostel--input-mode 'copy)
+        (let ((this-command 'ghostel-mouse-release-or-set-point)
+              (last-command-event `(mouse-1 ,posn)))
+          (run-hooks 'pre-command-hook)
+          (ghostel--mouse-release last-command-event)))
+      (should (equal '((0 1) (1 1)) (nreverse forwards)))
+      (should-not track-mouse)
+      (should-not ghostel--mouse-drag-button))))
 
 (ert-deftest ghostel-test-mouse-1-press-tracking-forwards-to-terminal ()
   "Left-press with active mouse-tracking forwards to libghostty.

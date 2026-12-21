@@ -26,6 +26,9 @@ All notable changes to this project will be documented in this file.
 - A mouse drag in a program that tracks the mouse continues after scrolling.
   A wheel or touchpad scroll during the drag stopped the motion reports, so
   a selection could not be extended across a scroll.
+- A program that tracks the mouse gets the button release when the input
+  mode changed while the button was held.  It was left with the button down
+  until the next click.
 
 ## [0.69.0] — 2026-12-16
 
