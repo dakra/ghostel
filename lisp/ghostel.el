@@ -2332,8 +2332,8 @@ Return non-nil when the event was encoded and sent to the terminal."
 Records the held button, enables Emacs motion events by setting the variable
 `track-mouse', and installs `ghostel--mouse-drag-map' as a transient map so
 each intermediate `mouse-movement' event is forwarded to the terminal by
-`ghostel--mouse-drag-motion'.  The map stays active until the next non-motion
-command (the button release, which `keep-pred' detects)."
+`ghostel--mouse-drag-motion'.  The map stays active across motion and scroll
+events; any other event ends the drag, normally the button release."
   (setq ghostel--mouse-drag-button (ghostel--mouse-button-number event)
         ghostel--mouse-drag-last-cell nil)
   (let ((old-track-mouse track-mouse)
@@ -2341,12 +2341,19 @@ command (the button release, which `keep-pred' detects)."
     (setq track-mouse 'dragging)
     (set-transient-map
      ghostel--mouse-drag-map
-     (lambda () (eq this-command 'ghostel--mouse-drag-motion))
      (lambda ()
-       (with-current-buffer buffer
-         (setq track-mouse old-track-mouse
-               ghostel--mouse-drag-button nil
-               ghostel--mouse-drag-last-cell nil))))))
+       (or (eq this-command 'ghostel--mouse-drag-motion)
+           ;; Wheel ticks, which Emacs may also report as buttons 4-7,
+           ;; and the `touch-end' that closes a scroll gesture.
+           (memq (event-basic-type last-command-event)
+                 '( wheel-up wheel-down wheel-left wheel-right
+                    mouse-4 mouse-5 mouse-6 mouse-7 touch-end))))
+     (lambda ()
+       (setq track-mouse old-track-mouse)
+       (when (buffer-live-p buffer)
+         (with-current-buffer buffer
+           (setq ghostel--mouse-drag-button nil
+                 ghostel--mouse-drag-last-cell nil)))))))
 
 (defun ghostel--mouse-drag-motion (event)
   "Forward mouse-movement EVENT as a motion event during a drag.

@@ -1311,8 +1311,8 @@ drag by `ghostel--mouse-drag-motion')."
   "A forwarded press with tracking active arms live motion tracking.
 It sets the variable `track-mouse' to `dragging', records the held
 button, and installs `ghostel--mouse-drag-map' as a transient map.  The
-captured `keep-pred' keeps the map only while the motion handler is
-running, and `on-exit' restores motion tracking and clears the state."
+captured `keep-pred' keeps the map across motion and scroll events only,
+and `on-exit' restores motion tracking and clears the state."
   :tags '(native)
   (let ((fake-event `(down-mouse-1 (,(selected-window) 1 (10 . 5) 0)))
         (captured-map nil)
@@ -1338,16 +1338,38 @@ running, and `on-exit' restores motion tracking and clears the state."
         (should (eq track-mouse 'dragging))
         (should (equal 1 ghostel--mouse-drag-button))
         (should (eq captured-map ghostel--mouse-drag-map))
-        ;; keep-pred holds the map only during the motion handler.
+        ;; keep-pred holds the map across motion and scroll events only.
         (should (let ((this-command 'ghostel--mouse-drag-motion))
                   (funcall captured-keep-pred)))
-        (should-not (let ((this-command 'ghostel-mouse-release-or-set-point))
-                      (funcall captured-keep-pred)))
+        (let ((this-command 'ignore)
+              (posn `(,(selected-window) 1 (10 . 5) 0)))
+          (dolist (type '(wheel-up C-wheel-down wheel-left mouse-4 touch-end))
+            ;; As in the command loop, a key lookup parses the event
+            ;; symbol before `keep-pred' reads its basic type.
+            (should-not (lookup-key ghostel--mouse-drag-map (vector type)))
+            (should (let ((last-command-event (list type posn)))
+                      (funcall captured-keep-pred))))
+          (dolist (event `((mouse-1 ,posn) (drag-mouse-1 ,posn ,posn) ?a))
+            (should-not (let ((last-command-event event))
+                          (funcall captured-keep-pred)))))
         ;; on-exit restores track-mouse and clears the drag state.
         (funcall captured-on-exit)
         (should-not track-mouse)
         (should-not ghostel--mouse-drag-button)
         (should-not ghostel--mouse-drag-last-cell)))))
+
+(ert-deftest ghostel-test-mouse-drag-ends-after-buffer-death ()
+  "Ending a drag restores the variable `track-mouse' after the buffer died."
+  (let ((track-mouse nil)
+        (on-exit nil))
+    (with-temp-buffer
+      (cl-letf (((symbol-function 'set-transient-map)
+                 (lambda (_map _keep-pred exit &rest _) (setq on-exit exit))))
+        (ghostel--mouse-begin-drag-tracking
+         `(down-mouse-1 (,(selected-window) 1 (10 . 5) 0)))))
+    (should (eq track-mouse 'dragging))
+    (funcall on-exit)
+    (should-not track-mouse)))
 
 (ert-deftest ghostel-test-mouse-drag-motion-forwards-and-dedups ()
   "`ghostel--mouse-drag-motion' streams motion for the held button.

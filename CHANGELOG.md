@@ -23,6 +23,9 @@ All notable changes to this project will be documented in this file.
 - The spinner for a working program is a list in `mode-line-process`.  As a
   bare symbol it made spaceline signal an error on every redisplay, and in
   semi-char mode it disappeared while the password label showed.
+- A mouse drag in a program that tracks the mouse continues after scrolling.
+  A wheel or touchpad scroll during the drag stopped the motion reports, so
+  a selection could not be extended across a scroll.
 
 ## [0.69.0] — 2026-12-16
 
