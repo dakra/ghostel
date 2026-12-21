@@ -1349,6 +1349,121 @@ running, and `on-exit' restores motion tracking and clears the state."
         (should-not ghostel--mouse-drag-button)
         (should-not ghostel--mouse-drag-last-cell)))))
 
+(ert-deftest ghostel-test-mouse-drag-keep-pred-allows-scroll-intercept ()
+  "Drag transient map stays active across wheel intercepts on its buffer."
+  (let ((buf (generate-new-buffer " *ghostel-test-drag-scroll-buf*"))
+        (other-buf (generate-new-buffer " *ghostel-test-drag-scroll-other*"))
+        (orig-config (current-window-configuration))
+        (captured-keep-pred nil)
+        (captured-on-exit nil))
+    (unwind-protect
+        (progn
+          (delete-other-windows)
+          (let ((win (selected-window))
+                (other-win (split-window)))
+            (set-window-buffer win buf)
+            (set-window-buffer other-win other-buf)
+            (with-current-buffer buf
+              (setq-local ghostel--term 'fake)
+              (setq-local ghostel--process 'fake)
+              (let ((track-mouse nil))
+                (cl-letf (((symbol-function 'ghostel--mouse-event)
+                           (lambda (&rest _) t))
+                          ((symbol-function 'select-window) (lambda (&rest _) nil))
+                          ((symbol-function 'set-transient-map)
+                           (lambda (_map &optional keep-pred on-exit &rest _)
+                             (setq captured-keep-pred keep-pred
+                                   captured-on-exit on-exit))))
+                  (ghostel--mouse-press `(down-mouse-1 (,win 1 (10 . 5) 0))))
+                ;; Wheel intercept on the dragging buffer keeps drag alive.
+                (should (let ((this-command 'ghostel--scroll-intercept-down)
+                              (last-command-event `(wheel-down (,win 1 (10 . 5) 0))))
+                          (funcall captured-keep-pred)))
+                (should (let ((this-command 'ghostel--scroll-intercept-up)
+                              (last-command-event `(wheel-up (,win 1 (10 . 5) 0))))
+                          (funcall captured-keep-pred)))
+                ;; Wheel intercept targeting another buffer tears down drag.
+                (should-not (let ((this-command 'ghostel--scroll-intercept-down)
+                                  (last-command-event `(wheel-down (,other-win 1 (10 . 5) 0))))
+                              (funcall captured-keep-pred)))
+                (funcall captured-on-exit)))))
+      (set-window-configuration orig-config)
+      (kill-buffer buf)
+      (kill-buffer other-buf))))
+
+(ert-deftest ghostel-test-mouse-drag-continues-after-wheel-scroll ()
+  "Wheel scrolling keeps drag tracking armed without synthesizing motion.
+Exercises the real `set-transient-map' lifecycle: press arms tracking,
+wheel scroll forwards only the wheel press while keeping the variable
+`track-mouse' and `ghostel--mouse-drag-button' active, subsequent motion
+keeps forwarding, and release tears tracking down cleanly."
+  (let ((buf (generate-new-buffer " *ghostel-test-drag-scroll-e2e*"))
+        (orig-buf (window-buffer (selected-window)))
+        (events nil)
+        (unread-command-events nil))
+    (unwind-protect
+        (with-current-buffer buf
+          (set-window-buffer (selected-window) buf)
+          (setq-local ghostel--term 'fake)
+          (setq-local ghostel--process 'fake)
+          (setq-local ghostel--input-mode 'semi-char)
+          (setq-local ghostel--scroll-intercept-active t)
+          (let ((win (selected-window))
+                (track-mouse nil)
+                (overriding-terminal-local-map nil)
+                (pre-command-hook nil))
+            (cl-letf (((symbol-function 'ghostel--mouse-tracking-p)
+                       (lambda (_term) t))
+                      ((symbol-function 'ghostel--mouse-event)
+                       (lambda (_term action button row col mods)
+                         (push (list action button row col mods) events)
+                         t)))
+              ;; Press arms drag tracking via real `set-transient-map'.
+              (ghostel--mouse-press `(down-mouse-1 (,win nil (10 . 5) 0)))
+              (should (eq track-mouse 'dragging))
+              (should (equal 1 ghostel--mouse-drag-button))
+              ;; Motion before scroll forwards drag motion.
+              (let* ((ev `(mouse-movement (,win nil (10 . 5) 0)))
+                     (this-command 'ghostel--mouse-drag-motion)
+                     (last-command-event ev))
+                (run-hooks 'pre-command-hook)
+                (ghostel--mouse-drag-motion ev))
+              ;; Wheel scroll keeps drag tracking alive and emits only the wheel.
+              (let* ((ev `(wheel-down (,win nil (10 . 5) 0)))
+                     (this-command 'ghostel--scroll-intercept-down)
+                     (last-command-event ev))
+                (run-hooks 'pre-command-hook)
+                (ghostel--scroll-intercept-down ev))
+              (should (eq track-mouse 'dragging))
+              (should (equal 1 ghostel--mouse-drag-button))
+              (should-not unread-command-events)
+              ;; Motion after scroll continues forwarding drag motion.
+              (let* ((ev `(mouse-movement (,win nil (10 . 6) 0)))
+                     (this-command 'ghostel--mouse-drag-motion)
+                     (last-command-event ev))
+                (run-hooks 'pre-command-hook)
+                (ghostel--mouse-drag-motion ev))
+              ;; Release exits the transient map and cleans up state.
+              (let* ((ev `(drag-mouse-1
+                           (,win nil (10 . 5) 0)
+                           (,win nil (10 . 6) 0)))
+                     (this-command 'ghostel-mouse-drag-or-set-region)
+                     (last-command-event ev))
+                (run-hooks 'pre-command-hook)
+                (ghostel-mouse-drag-or-set-region ev))
+              (should-not track-mouse)
+              (should-not ghostel--mouse-drag-button)
+              (should-not ghostel--mouse-drag-last-cell)
+              (should (equal '((0 1 5 10 0)   ; press
+                               (2 1 5 10 0)   ; motion before scroll
+                               (0 5 5 10 0)   ; wheel down only
+                               (2 1 6 10 0)   ; motion after scroll
+                               (1 1 6 10 0))  ; release
+                             (nreverse events))))))
+      (when (buffer-live-p orig-buf)
+        (set-window-buffer (selected-window) orig-buf))
+      (kill-buffer buf))))
+
 (ert-deftest ghostel-test-mouse-drag-motion-forwards-and-dedups ()
   "`ghostel--mouse-drag-motion' streams motion for the held button.
 It labels each motion with `ghostel--mouse-drag-button' (movement

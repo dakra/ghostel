@@ -2304,6 +2304,15 @@ alternate screen, while the program tracks the mouse."
                               (ghostel--mouse-mods event)))
       t)))
 
+(defun ghostel--scroll-event-targets-buffer-p (event buffer)
+  "Return non-nil when scroll EVENT targets BUFFER."
+  (and (buffer-live-p buffer)
+       (if (consp event)
+           (let ((win (ghostel--event-window event)))
+             (and (window-live-p win)
+                  (eq (window-buffer win) buffer)))
+         (eq (current-buffer) buffer))))
+
 (defun ghostel--mouse-press (event)
   "Handle mouse button press EVENT for terminal mouse tracking.
 Return non-nil when the event was encoded and sent to the terminal."
@@ -2332,8 +2341,9 @@ Return non-nil when the event was encoded and sent to the terminal."
 Records the held button, enables Emacs motion events by setting the variable
 `track-mouse', and installs `ghostel--mouse-drag-map' as a transient map so
 each intermediate `mouse-movement' event is forwarded to the terminal by
-`ghostel--mouse-drag-motion'.  The map stays active until the next non-motion
-command (the button release, which `keep-pred' detects)."
+`ghostel--mouse-drag-motion'.  The map stays active across motion events and
+wheel scroll intercepts targeting this buffer until any other command
+\(typically the button release, which `keep-pred' detects)."
   (setq ghostel--mouse-drag-button (ghostel--mouse-button-number event)
         ghostel--mouse-drag-last-cell nil)
   (let ((old-track-mouse track-mouse)
@@ -2341,7 +2351,12 @@ command (the button release, which `keep-pred' detects)."
     (setq track-mouse 'dragging)
     (set-transient-map
      ghostel--mouse-drag-map
-     (lambda () (eq this-command 'ghostel--mouse-drag-motion))
+     (lambda ()
+       (or (eq this-command 'ghostel--mouse-drag-motion)
+           (and (memq this-command '(ghostel--scroll-intercept-up
+                                     ghostel--scroll-intercept-down))
+                (ghostel--scroll-event-targets-buffer-p
+                 last-command-event buffer))))
      (lambda ()
        (with-current-buffer buffer
          (setq track-mouse old-track-mouse

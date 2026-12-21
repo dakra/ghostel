@@ -23,6 +23,10 @@ All notable changes to this project will be documented in this file.
 - The spinner for a working program is a list in `mode-line-process`.  As a
   bare symbol it made spaceline signal an error on every redisplay, and in
   semi-char mode it disappeared while the password label showed.
+- Wheel scrolling in a mouse-tracking buffer no longer ends an active mouse
+  drag.  Previously, a wheel event exited the drag transient map and cleared
+  the drag state, so subsequent pointer motion stopped forwarding until the
+  button was pressed again.
 
 ## [0.69.0] — 2026-12-16
 
