@@ -58,6 +58,8 @@ the parallel bash/zsh/fish/python3 sessions from the evil-ghostel rewrite
 - `matrix/line-suggestion-ghostel.json` / `matrix/line-suggestion-evil-ghostel.json` —
   line mode hiding an app-drawn autosuggestion, and evil operators editing only the input
   next to it; see the line-suggestion section below.
+- `matrix/mouse-drag-ghostel.json` — mouse drags forwarded to a program that tracks the
+  mouse; see the mouse-drag section below.
 - `lib/bridged-setup.el` / `matrix/bridged-evil-ghostel.json` -- evil-ghostel in a bridged
   terminal (`ghostel-make-terminal`, no process of its own) fed by a zsh on a separate Emacs
   PTY; see the bridged-terminal section below.
@@ -327,6 +329,23 @@ only the input). Each checks that the app's text after the input is untouched.
 ```sh
 elate run --keep-going --format json test/elate/matrix/line-suggestion-ghostel.json
 elate run --keep-going --format json test/elate/matrix/line-suggestion-evil-ghostel.json
+```
+
+## Mouse-drag suite (plain ghostel, TTY 80x24, bash)
+
+`matrix/mouse-drag-ghostel.json` drags in a terminal whose program tracks the mouse. Mouse
+modes 1002 and 1006 are on and `cat` holds the terminal, so the tty's echo shows each SGR
+report ghostel sends. The events go through key lookup and the command loop: the transient
+drag map, the scroll intercept and the global wheel and touch bindings all take part, which
+batch ERT does not cover. Groups: `drag` (press, motion and release are reported), `wheel`
+(wheel ticks during the drag are reported and motion after them still is), `wheel-left` /
+`touch-end` (a sideways tick and the end of a touchpad scroll send no report and leave the
+drag going), `key` (a key press ends motion reports; the release is still reported),
+`mode-switch` (copy mode entered while the button is held: the release is still reported),
+`copy-click` (a click in copy mode after that release stays in Emacs).
+
+```sh
+elate run --keep-going --format json test/elate/matrix/mouse-drag-ghostel.json
 ```
 
 ## Paste suite (plain ghostel, TTY 120x40, every shell and both PTY backends)

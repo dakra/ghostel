@@ -163,5 +163,37 @@ prompt, so the first prompt itself is not a stop."
       (ghostel--imenu-goto (car entry) (cdr entry))
       (ghostel-elate--here))))
 
+;; Mouse-report probes, for a terminal whose program tracks the mouse and
+;; reads without printing, so that the tty's echo shows each SGR report:
+;;   printf '\e[?1002h\e[?1006h'; cat
+;; `ghostel-elate--push-event' queues the event types that `send_events'
+;; has no token for.
+
+(defun ghostel-elate--mouse-reports ()
+  "Return the mouse reports echoed in the buffer, in order.
+Each is \"BUTTON;COL;ROW\" plus M for a press or motion, m for a release.
+The echo has no line breaks of its own, so a report can span a row wrap."
+  (let ((text (replace-regexp-in-string
+               "\n" "" (buffer-substring-no-properties (point-min) (point-max))))
+        (pos 0)
+        reports)
+    (while (string-match "\\[<\\([0-9]+;[0-9]+;[0-9]+[Mm]\\)" text pos)
+      (push (match-string 1 text) reports)
+      (setq pos (match-end 0)))
+    (nreverse reports)))
+
+(defun ghostel-elate--push-event (type line col)
+  "Queue an event of TYPE at LINE and COL of the selected window.
+LINE is 1-based and COL 0-based."
+  (setq unread-command-events
+        (append unread-command-events
+                (list (list type
+                            (with-current-buffer (window-buffer)
+                              (save-excursion
+                                (goto-char (point-min))
+                                (forward-line (1- line))
+                                (move-to-column col)
+                                (posn-at-point))))))))
+
 (provide 'ghostel-setup)
 ;;; ghostel-setup.el ends here

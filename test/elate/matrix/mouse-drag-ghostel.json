@@ -1,0 +1,77 @@
+{
+  "name": "mouse-drag-ghostel",
+  "comment": "Mouse drags forwarded to a program that tracks the mouse. Mouse modes 1002 and 1006 are on and `cat' holds the terminal, so the tty's echo shows each SGR report ghostel sends. Events go through key lookup and the command loop as real input does. Every drag presses at line 3 column 5 (report 0;6;3M) and moves to line 3 column 9 (32;10;3M).",
+  "requires": {
+    "executable": "bash"
+  },
+  "defaults": {
+    "timeout": 15
+  },
+  "session": {
+    "ui": "tty",
+    "size": "80x24",
+    "config": "minimal",
+    "load": ["../lib/ghostel-setup.el"],
+    "eval": [
+      "(setq ghostel-shell (executable-find \"bash\"))"
+    ]
+  },
+  "steps": [
+    {"eval": "(ghostel)"},
+    {"wait": "text", "pattern": "\\$ $", "buffer": "*ghostel*"},
+    {"wait": "idle", "min_idle": 0.8},
+    {"comment": "clear the screen and the scrollback, so the eight 40-column rows are lines 1 to 8 under any prompt", "eval": "(ghostel-send-string \"printf '\\\\e[H\\\\e[2J\\\\e[3J\\\\e[?1002h\\\\e[?1006h'; printf '%040d\\\\n' 1 2 3 4 5 6 7 8; cat\\n\")"},
+    {"wait": "until", "pred": "(and (ghostel--mouse-tracking-p ghostel--term) (save-excursion (goto-char (point-min)) (looking-at-p \"0\\\\{39\\\\}1$\")))", "buffer": "*ghostel*"},
+    {"wait": "idle", "min_idle": 0.5},
+
+    {"group": "drag", "comment": "press, two motions, release: every event is reported"},
+    {"eval": "(setq ghostel-elate--seen (length (ghostel-elate--mouse-reports)))"},
+    {"send_events": ["down-mouse-1@3,5", "mouse-movement@3,9", "mouse-movement@4,12", "drag-mouse-1@6,20"], "buffer": "*ghostel*"},
+    {"wait": "until", "timeout": 5, "pred": "(equal (nthcdr ghostel-elate--seen (ghostel-elate--mouse-reports)) '(\"0;6;3M\" \"32;10;3M\" \"32;13;4M\" \"0;21;6m\"))", "buffer": "*ghostel*"},
+
+    {"group": "wheel", "comment": "wheel ticks during the drag are reported and motion after them still is"},
+    {"eval": "(setq ghostel-elate--seen (length (ghostel-elate--mouse-reports)))"},
+    {"send_events": ["down-mouse-1@3,5", "mouse-movement@3,9", "wheel-up@3,9", "wheel-down@3,9", "mouse-movement@4,12", "drag-mouse-1@6,20"], "buffer": "*ghostel*"},
+    {"wait": "until", "timeout": 5, "pred": "(equal (nthcdr ghostel-elate--seen (ghostel-elate--mouse-reports)) '(\"0;6;3M\" \"32;10;3M\" \"64;10;3M\" \"65;10;3M\" \"32;13;4M\" \"0;21;6m\"))", "buffer": "*ghostel*"},
+
+    {"group": "wheel-left", "comment": "a sideways tick sends no report and leaves the drag going"},
+    {"eval": "(setq ghostel-elate--seen (length (ghostel-elate--mouse-reports)))"},
+    {"send_events": ["down-mouse-1@3,5", "mouse-movement@3,9"], "buffer": "*ghostel*"},
+    {"eval": "(ghostel-elate--push-event 'wheel-left 3 9)"},
+    {"wait": "idle"},
+    {"send_events": ["mouse-movement@4,12", "mouse-1@6,20"], "buffer": "*ghostel*"},
+    {"wait": "until", "timeout": 5, "pred": "(equal (nthcdr ghostel-elate--seen (ghostel-elate--mouse-reports)) '(\"0;6;3M\" \"32;10;3M\" \"32;13;4M\" \"0;21;6m\"))", "buffer": "*ghostel*"},
+
+    {"group": "touch-end", "comment": "the event that closes a touchpad scroll leaves the drag going"},
+    {"eval": "(setq ghostel-elate--seen (length (ghostel-elate--mouse-reports)))"},
+    {"send_events": ["down-mouse-1@3,5", "mouse-movement@3,9"], "buffer": "*ghostel*"},
+    {"eval": "(ghostel-elate--push-event 'touch-end 3 9)"},
+    {"wait": "idle"},
+    {"send_events": ["mouse-movement@4,12", "mouse-1@6,20"], "buffer": "*ghostel*"},
+    {"wait": "until", "timeout": 5, "pred": "(equal (nthcdr ghostel-elate--seen (ghostel-elate--mouse-reports)) '(\"0;6;3M\" \"32;10;3M\" \"32;13;4M\" \"0;21;6m\"))", "buffer": "*ghostel*"},
+
+    {"group": "key", "comment": "a key press ends motion reports; the release is still reported"},
+    {"eval": "(setq ghostel-elate--seen (length (ghostel-elate--mouse-reports)))"},
+    {"send_events": ["down-mouse-1@3,5", "mouse-movement@3,9", "key:a", "mouse-movement@4,12", "drag-mouse-1@6,20"], "buffer": "*ghostel*"},
+    {"wait": "until", "timeout": 5, "pred": "(equal (nthcdr ghostel-elate--seen (ghostel-elate--mouse-reports)) '(\"0;6;3M\" \"32;10;3M\" \"0;21;6m\"))", "buffer": "*ghostel*"},
+
+    {"group": "mode-switch", "comment": "copy mode entered while the button is held: the release is still reported (copy mode holds the echo until it is left)"},
+    {"eval": "(setq ghostel-elate--seen (length (ghostel-elate--mouse-reports)))"},
+    {"send_events": ["down-mouse-1@3,5", "mouse-movement@3,9", "key:C-c", "key:C-t"], "buffer": "*ghostel*"},
+    {"assert": {"eval": "(eq ghostel--input-mode 'copy)", "buffer": "*ghostel*"}},
+    {"send_events": ["mouse-1@3,9"], "buffer": "*ghostel*"},
+    {"wait": "idle"},
+    {"eval": "(ghostel-semi-char-mode)"},
+    {"wait": "until", "timeout": 5, "pred": "(equal (nthcdr ghostel-elate--seen (ghostel-elate--mouse-reports)) '(\"0;6;3M\" \"32;10;3M\" \"0;10;3m\"))", "buffer": "*ghostel*"},
+
+    {"group": "copy-click", "comment": "a click in copy mode after that release stays in Emacs: the next click's reports follow directly"},
+    {"eval": "(setq ghostel-elate--seen (length (ghostel-elate--mouse-reports)))"},
+    {"eval": "(ghostel-copy-mode)"},
+    {"send_events": ["down-mouse-1@4,5", "mouse-1@4,5"], "buffer": "*ghostel*"},
+    {"wait": "idle"},
+    {"assert": {"eval": "(eq ghostel--input-mode 'copy)", "buffer": "*ghostel*"}},
+    {"eval": "(ghostel-semi-char-mode)"},
+    {"send_events": ["down-mouse-1@6,20", "mouse-1@6,20"], "buffer": "*ghostel*"},
+    {"wait": "until", "timeout": 5, "pred": "(equal (nthcdr ghostel-elate--seen (ghostel-elate--mouse-reports)) '(\"0;21;6M\" \"0;21;6m\"))", "buffer": "*ghostel*"}
+  ]
+}
