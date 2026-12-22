@@ -1679,8 +1679,9 @@ The pid is checked only once the tty looks like a prompt."
         (kill-buffer buf)))))
 
 (ert-deftest ghostel-test-password-detect-ignores-exited-process ()
-  "A kept terminal reads no tty once its process exits.
-The tty's name stays with the terminal, and the next PTY gets it."
+  "A terminal kept after its process exits detects no password prompt.
+The next PTY gets the closed tty's name.  The probe still reads a PTY
+opened by Emacs by that name, but no longer reads a native one."
   :tags '(native)
   (skip-unless (file-executable-p "/bin/sh"))
   (let (reused)
@@ -1697,13 +1698,15 @@ The tty's name stays with the terminal, and the next PTY gets it."
               (progn
                 (ghostel-test--wait-for
                  new (lambda () (string-search "READY" output)))
-                ;; The probe alone reads the new process's tty.
-                (when (ghostel--pty-password-input-p ghostel--term)
-                  (push backend reused)
-                  (should-not (ghostel--password-prompt-detected-p))))
+                (should-not (ghostel--password-prompt-detected-p))
+                (let ((probe (ghostel--pty-password-input-p ghostel--term)))
+                  (cond ((eq backend 'native-pty) (should-not probe))
+                        ((equal (process-tty-name proc) (process-tty-name new))
+                         (setq reused t)
+                         (should probe)))))
             (delete-process new)))))
-    (unless (memq 'native-pty reused)
-      (ert-skip "The native PTY's closed tty was not reused"))))
+    (unless reused
+      (ert-skip "The Emacs PTY's closed tty was not reused"))))
 
 (ert-deftest ghostel-test-prompt-password-sends-via-subprocess ()
   "Send the source's return value to the subprocess with a CR.
