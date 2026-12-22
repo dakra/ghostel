@@ -447,13 +447,14 @@ pub fn foregroundPgid(_: *Self) ?i32 {
     return null;
 }
 
+/// ConPTY does not expose the child's echo state.
+pub fn isPasswordMode(_: *Self) bool {
+    return false;
+}
+
 pub fn requestStop(self: *Self) void {
     if (self.interrupt_event == c.INVALID_HANDLE_VALUE) return;
     _ = c.SetEvent(self.interrupt_event);
-}
-
-pub fn replicaName(_: *Self) []const u8 {
-    return "";
 }
 
 pub fn deinitAndWait(self: *Self) u32 {

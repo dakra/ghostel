@@ -4,6 +4,7 @@ const sys = std.posix.system;
 
 const backend_types = @import("backend_types.zig");
 const RefCount = @import("RefCount.zig").RefCount;
+const pty_utils = @import("pty_utils.zig");
 const c = @import("posix_c");
 
 const Self = @This();
@@ -14,7 +15,6 @@ const log = std.log.scoped(.NativeProcessHandler);
 const Pty = struct {
     primary_fd: c_int = -1,
     replica_fd: c_int = -1,
-    replica_name: [1024:0]u8 = undefined,
 
     pub fn init() !Pty {
         var self: @This() = .{};
@@ -32,23 +32,23 @@ const Pty = struct {
             return error.UnlockPtFailed;
         }
 
+        var replica_name: [1024:0]u8 = undefined;
         const ptsname_err = sys.errno(c.ptsname_r(
             self.primary_fd,
-            &self.replica_name,
-            self.replica_name.len,
+            &replica_name,
+            replica_name.len,
         ));
         if (ptsname_err != .SUCCESS) {
             return error.PtsNameFailed;
         }
 
-        self.replica_fd = sys.open(&self.replica_name, .{ .ACCMODE = .RDWR, .NOCTTY = true });
+        self.replica_fd = sys.open(&replica_name, .{ .ACCMODE = .RDWR, .NOCTTY = true });
         if (sys.errno(self.replica_fd) != .SUCCESS) return error.OpenReplicaFailed;
         errdefer _ = sys.close(self.replica_fd);
 
-        // Configure the line discipline on the replica. On macOS/BSD the
-        // master (ptm) fd rejects termios ioctls with ENOTTY; only the
-        // replica carries the terminal attributes, so this must run on
-        // `replica_fd', not `primary_fd'.
+        // Configure the line discipline on the replica. On macOS the primary
+        // fd rejects termios ioctls with ENOTTY until the replica has been
+        // opened.
         var attrs: c.termios = undefined;
         if (c.tcgetattr(self.replica_fd, &attrs) != 0) return error.TcgetattrFailed;
 
@@ -101,10 +101,6 @@ const Pty = struct {
             _ = sys.close(self.replica_fd);
             self.replica_fd = -1;
         }
-    }
-
-    pub fn replicaName(self: *@This()) []const u8 {
-        return std.mem.span(@as([*:0]const u8, @ptrCast(&self.replica_name)));
     }
 
     pub fn setupReplica(self: *@This()) !void {
@@ -411,6 +407,10 @@ pub fn foregroundPgid(self: *Self) ?i32 {
     return self.pty.foregroundPgid();
 }
 
+pub fn isPasswordMode(self: *Self) bool {
+    return pty_utils.isPasswordModeFd(self.pty.primary_fd);
+}
+
 pub fn write(
     self: *Self,
     data: []const u8,
@@ -508,10 +508,6 @@ pub fn requestStop(self: *Self) void {
     if (self.wake_pipe[1] != -1) {
         _ = writeWithRetry(self.wake_pipe[1], "X");
     }
-}
-
-pub fn replicaName(self: *Self) []const u8 {
-    return self.pty.replicaName();
 }
 
 pub fn deinitAndWait(self: *Self) u32 {

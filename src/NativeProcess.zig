@@ -36,7 +36,6 @@ backend_handoff_mutex: std.Io.Mutex = .init,
 write_mutex: std.Io.Mutex = .init,
 backend: ?Backend,
 event_writer: EventWriter,
-replica_name: [:0]u8,
 // Buffer event notifications so large terminal updates can be reported with
 // few writes to Emacs.
 event_buf: FixedArrayList(u8, 16 * 1024) = .{},
@@ -84,15 +83,11 @@ pub fn init(
     var stream: @TypeOf(self.stream) = .init(.{ .allocator = alloc, .handler = .init(alloc, owner, self) });
     errdefer stream.deinit();
 
-    const replica_name = try alloc.dupeSentinel(u8, backend.replicaName(), 0);
-    errdefer alloc.free(replica_name);
-
     self.* = .{
         .alloc = alloc,
         .io = io,
         .backend = backend,
         .event_writer = event_writer,
-        .replica_name = replica_name,
         .owner = owner,
         .stream = stream,
     };
@@ -204,16 +199,20 @@ pub fn foregroundPgid(self: *Self) !?i32 {
     return null;
 }
 
+pub fn isPasswordMode(self: *Self) !bool {
+    try self.backend_handoff_mutex.lock(self.io);
+    defer self.backend_handoff_mutex.unlock(self.io);
+
+    if (self.backend) |*backend| return backend.isPasswordMode();
+    return false;
+}
+
 // Overflow flushing may release the terminal lock. Arguments must remain
 // valid and unchanged while Emacs accesses the terminal.
 pub fn effect(self: *Self, comptime func: []const u8, args: anytype) void {
     self.effectFallible(func, args) catch |err| {
         log.err("ghostel: Failed to write to event pipe: {s}", .{@errorName(err)});
     };
-}
-
-pub fn replicaName(self: *Self) [*:0]const u8 {
-    return self.replica_name.ptr;
 }
 
 fn effectFallible(self: *Self, comptime func: []const u8, args: anytype) !void {
@@ -375,6 +374,5 @@ pub fn waitForReaders() void {
 }
 
 pub fn destroy(self: *Self) void {
-    self.alloc.free(self.replica_name);
     self.alloc.destroy(self);
 }

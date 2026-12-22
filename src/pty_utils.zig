@@ -34,7 +34,12 @@ pub fn isPasswordMode(path: [*:0]const u8) bool {
     });
     if (sys.errno(fd) != .SUCCESS) return false;
     defer _ = sys.close(fd);
+    return isPasswordModeFd(fd);
+}
 
+/// Like `isPasswordMode', for an open FD: either side of the PTY.
+/// macOS answers on the primary only once the replica has been opened.
+pub fn isPasswordModeFd(fd: sys.fd_t) bool {
     var tio: c.termios = undefined;
     if (c.tcgetattr(fd, &tio) != 0) return false;
     return (tio.c_lflag & c.ICANON) != 0 and (tio.c_lflag & c.ECHO) == 0;
@@ -71,5 +76,6 @@ test "isPasswordMode: only canonical mode with echo disabled is a password mode"
         attrs.c_lflag |= case[0];
         try std.testing.expectEqual(0, c.tcsetattr(replica_fd, c.TCSANOW, &attrs));
         try std.testing.expectEqual(case[1], isPasswordMode(&replica_name));
+        try std.testing.expectEqual(case[1], isPasswordModeFd(primary_fd));
     }
 }

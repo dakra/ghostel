@@ -415,7 +415,7 @@ pub fn killNativeProcess(self: *Self) void {
 
 pub fn isPasswordMode(self: *Self) !bool {
     if (self.process) |process| {
-        return pty_utils.isPasswordMode(process.replicaName());
+        return process.isPasswordMode();
     } else if (emacs.current_env) |env| {
         const process = env.symbolValue("ghostel--process");
         if (env.isNil(process)) return false;
@@ -1097,8 +1097,9 @@ pub const emacs_functions = [_]emacs.FunctionEntry{
         .doc =
         \\Return t when TERM's foreground PTY appears to be reading a password.
         \\
-        \\This checks the terminal attributes of the PTY of TERM's process, also
-        \\after the process exited, when another PTY may have taken its name.
+        \\This checks the terminal attributes of the PTY of TERM's process.  A PTY
+        \\opened by Emacs is checked by name, also after the process exited, when
+        \\another PTY may have taken that name.
         \\Nil when there is no process or the PTY is not in canonical no-echo mode.
         \\
         \\(ghostel--pty-password-input-p TERM)
