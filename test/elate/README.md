@@ -60,6 +60,8 @@ the parallel bash/zsh/fish/python3 sessions from the evil-ghostel rewrite
   next to it; see the line-suggestion section below.
 - `matrix/mouse-drag-ghostel.json` — mouse drags forwarded to a program that tracks the
   mouse; see the mouse-drag section below.
+- `matrix/anchor-ghostel.json` — the last row flush with the window's bottom in a GUI
+  frame; see the anchoring section below.
 - `lib/bridged-setup.el` / `matrix/bridged-evil-ghostel.json` -- evil-ghostel in a bridged
   terminal (`ghostel-make-terminal`, no process of its own) fed by a zsh on a separate Emacs
   PTY; see the bridged-terminal section below.
@@ -346,6 +348,19 @@ drag going), `key` (a key press ends motion reports; the release is still report
 
 ```sh
 elate run --keep-going --format json test/elate/matrix/mouse-drag-ghostel.json
+```
+
+## Anchoring suite (plain ghostel, GUI 80x24, bash)
+
+`matrix/anchor-ghostel.json` checks the pixel anchoring that keeps the last row flush with
+the window's bottom. Batch Emacs has no pixel layout, so ERT covers it with faked row
+heights only. The window is a quarter row short of 11 rows, which needs a vscroll, and
+`ghostel-elate--anchor` reads the rows as drawn. Groups: `flood` (after output longer than
+the window), `one-pass` (uniform rows do not need the two-pass fallback), `repeat`
+(anchoring again from the vscroll the last anchor set does not move the view).
+
+```sh
+elate run --keep-going --format json test/elate/matrix/anchor-ghostel.json
 ```
 
 ## Paste suite (plain ghostel, TTY 120x40, every shell and both PTY backends)
