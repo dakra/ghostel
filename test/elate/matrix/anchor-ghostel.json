@@ -1,0 +1,38 @@
+{
+  "name": "anchor-ghostel",
+  "comment": "The last row stays flush with the window's bottom, in pixels. The window is a quarter row short of 11 rows, so the row at its top needs a vscroll, and each anchor measures a window that the previous one scrolled. Assertions read the glyph rows as drawn.",
+  "requires": {
+    "executable": "bash"
+  },
+  "defaults": {
+    "timeout": 15
+  },
+  "session": {
+    "ui": "gui",
+    "size": "80x24",
+    "config": "minimal",
+    "load": ["../lib/ghostel-setup.el"],
+    "eval": [
+      "(setq ghostel-shell (executable-find \"bash\") window-resize-pixelwise t)"
+    ]
+  },
+  "steps": [
+    {"eval": "(ghostel)"},
+    {"wait": "text", "pattern": "\\$ $", "buffer": "*ghostel*"},
+    {"eval": "(progn (split-window) (window-resize nil (- (* 11 (default-line-height)) (/ (default-line-height) 4) (window-body-height nil t)) nil t t))"},
+    {"eval": "(setq ghostel-elate--flush (list 0 (/ (default-line-height) 4) 11))"},
+    {"assert": {"eval": "(= (window-body-height nil t) (- (* 11 (default-line-height)) (nth 1 ghostel-elate--flush)))", "buffer": "*ghostel*"}},
+    {"wait": "idle", "min_idle": 0.8},
+
+    {"group": "flood", "comment": "output longer than the window"},
+    {"eval": "(ghostel-send-string \"seq 100; echo flood-end\\n\")"},
+    {"wait": "until", "pred": "(ghostel-elate--has-line \"flood-end\")", "buffer": "*ghostel*"},
+    {"wait": "until", "timeout": 5, "pred": "(equal (ghostel-elate--anchor) ghostel-elate--flush)", "buffer": "*ghostel*"},
+
+    {"group": "one-pass", "comment": "uniform rows do not need the two-pass fallback"},
+    {"assert": {"eval": "(ghostel--pixel-anchor-by-rows (get-buffer-window) (point-max) (window-body-height nil t))", "buffer": "*ghostel*"}},
+
+    {"group": "repeat", "comment": "anchoring again and again does not move the view"},
+    {"assert": {"eval": "(let (seen) (dotimes (_ 6) (ghostel--anchor-window (get-buffer-window) t) (push (ghostel-elate--anchor) seen)) (equal (delete-dups seen) (list ghostel-elate--flush)))", "buffer": "*ghostel*"}}
+  ]
+}

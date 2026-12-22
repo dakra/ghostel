@@ -128,6 +128,20 @@ X is the horizontal slice offset in pixels; W is its width in terminal cells."
     (cl-every (lambda (re) (re-search-forward (concat "^" re "$") nil t))
               regexps)))
 
+;; Anchoring probe, for GUI frames only.
+
+(defun ghostel-elate--anchor ()
+  "Return (GAP VSCROLL START-LINES) for the current buffer's window as drawn.
+GAP is the pixels between the last screen row, blank or not, and the
+window's bottom.  START-LINES is the number of lines from the window's
+start to the buffer's end."
+  (redisplay t)
+  (let ((window (get-buffer-window)))
+    (list (- (window-body-height window t)
+             (cdar (last (window-lines-pixel-dimensions window))))
+          (window-vscroll window t)
+          (count-lines (window-start window) (point-max)))))
+
 ;; Prompt navigation probes: where `ghostel-previous-prompt' /
 ;; `ghostel-next-prompt' / imenu jumps leave point.
 
