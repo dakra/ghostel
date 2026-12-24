@@ -5107,27 +5107,6 @@ nil.  Call only with the pad cleared - see `ghostel--balance-top-pad'."
              (/ leftover 2))))))
     anchor))
 
-(defun ghostel--partial-redisplay-p (window)
-  "Return non-nil if redisplay is faster without a forced start of WINDOW.
-With a forced start it lays out the window once.  Without, it lays out
-only the repainted rows, if any, or the window up to twice where the
-conditions of `try_window_id' in xdisp.c do not hold.
-WINDOW's buffer must be current."
-  (and (eq window (selected-window))
-       (display-graphic-p)
-       (not (or line-spacing word-wrap show-trailing-whitespace
-                display-line-numbers))
-       ;; `ghostel--balance-top-pad' changes the overlay in each redraw.
-       (eql ghostel--top-pad 0)
-       (null (cdr (ghostel--windows (current-buffer) t)))
-       (pcase ghostel--repainted-region
-         (`(,beg . ,end)
-          ;; A change of more rows is faster with a forced start.
-          (and (> beg (window-start window))
-               (<= (- (ghostel--lines-to-end beg) (ghostel--lines-to-end end))
-                   (/ (window-screen-lines) 5))))
-         (_ t))))
-
 (defun ghostel--anchor-window (&optional window force following)
   "Scroll WINDOW so that the last row is aligned to the bottom of the window.
 In graphical frames, use Emacs's pixel layout for exact bottom alignment.
@@ -5162,9 +5141,7 @@ line mode keeps the user's point."
               (veto (list (with-current-buffer buffer
                             (run-hook-with-args-until-success
                              'ghostel-inhibit-anchor-functions window force))))
-              ((memq (car veto) '(nil keep-point)))
-              (partial (list (with-current-buffer buffer
-                               (ghostel--partial-redisplay-p window)))))
+              ((memq (car veto) '(nil keep-point))))
     (with-selected-window window
       (with-current-buffer buffer
         (let* ((target (point-max))
@@ -5199,8 +5176,10 @@ line mode keeps the user's point."
                             0
                           (nth 1 anchor))))
           ;; Setting the start makes redisplay lay out the whole window again,
-          ;; also when the position stays the same.
-          (unless (and (car partial)
+          ;; also when the position stays the same.  Text for which
+          ;; `ghostel--shield-line-spacing' or the module set `line-spacing'
+          ;; needs that.
+          (unless (and (not line-spacing)
                        (= start (window-start window))
                        (= vscroll (window-vscroll window t)))
             (set-window-start window start))
