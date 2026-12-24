@@ -189,6 +189,41 @@ invisibly to the grid sizing math (discussion #534)."
       (ghostel-mode)
       (should (eql line-spacing 3)))))
 
+(ert-deftest ghostel-test-line-spacing-shields-from-others ()
+  "A nil `line-spacing' becomes 0 once the default value or a frame sets one."
+  (let ((ghostel-line-spacing 0)
+        (old-default (default-value 'line-spacing))
+        frame-spacing)
+    (unwind-protect
+        (cl-letf (((symbol-function 'frame-parameter)
+                   (lambda (_frame parameter)
+                     (and (eq parameter 'line-spacing) frame-spacing))))
+          (setq-default line-spacing nil)
+          (with-temp-buffer
+            (ghostel-mode)
+            (should-not line-spacing)
+            (setq frame-spacing 4)
+            (ghostel--pre-redisplay (selected-window))
+            (should (eql line-spacing 0))
+            (setq frame-spacing nil)
+            (ghostel--apply-line-spacing)
+            (should-not line-spacing)
+            (setq ghostel--input-mode 'line)
+            (ghostel--pre-redisplay (selected-window))
+            (should (eql line-spacing 0))
+            (ghostel--leave-input-mode t)
+            (should-not line-spacing))
+          (setq frame-spacing nil)
+          (setq-default line-spacing 4)
+          (with-temp-buffer
+            (ghostel-mode)
+            (should (eql line-spacing 0))
+            ;; A value from `ghostel-mode-hook' stays.
+            (setq line-spacing 5)
+            (ghostel--pre-redisplay (selected-window))
+            (should (eql line-spacing 5))))
+      (setq-default line-spacing old-default))))
+
 (ert-deftest ghostel-test-line-spacing-set-updates-live-buffers ()
   "The `ghostel-line-spacing' setter updates live terminals only.
 Ghostel buffers get the new buffer-local `line-spacing' and displayed

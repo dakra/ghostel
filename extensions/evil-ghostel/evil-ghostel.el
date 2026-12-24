@@ -215,7 +215,9 @@ alt-screen and when the native renderer defers synchronized output."
                           (evil-ghostel--following-window-p)))
              (tracked (and riding (= (point) (ghostel-cursor-point))))
              (saved-rows (and riding (not tracked)
-                              (count-lines cursor-bol (line-beginning-position))))
+                              ;; `count-lines' narrows the buffer, which costs
+                              ;; a full window layout in the next redisplay.
+                              (how-many "\n" cursor-bol (line-beginning-position))))
              (saved-col (and saved-rows (current-column)))
              (saved-vb (and visual-p (bound-and-true-p evil-visual-beginning)
                             (marker-position evil-visual-beginning)))

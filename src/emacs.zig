@@ -578,6 +578,7 @@ const interned_symbols = [_][:0]const u8{
     "light",
     "line",
     "line-number-at-pos",
+    "line-spacing",
     "list",
     "make-hash-table",
     "make-local-variable",

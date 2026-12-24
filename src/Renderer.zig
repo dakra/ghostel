@@ -218,6 +218,11 @@ pub fn redraw(self: *Self, env: emacs.Env, force_full: bool, force_sync: bool) !
     } else {
         env.set("ghostel--repainted-region", env.nil());
     }
+    // Updating single rows, Emacs can show a part of the text that replaces
+    // reordered text, or crash. A `line-spacing` of 0 prevents such updates.
+    if (self.span.reordered and env.isNil(env.symbolValue("line-spacing"))) {
+        env.set("line-spacing", 0);
+    }
     self.frame_completed = false;
     return true;
 }
@@ -573,6 +578,9 @@ pub const SpanContent = struct {
     /// if it doesn't necessarily render as such.
     char_len: usize = 0,
 
+    /// Whether any row so far had text that Emacs reorders for display.
+    reordered: bool = false,
+
     /// A list of continuous property runs
     runs: std.ArrayList(Run) = .empty,
 
@@ -735,7 +743,26 @@ pub const SpanContent = struct {
             );
             _ = try std.unicode.utf8Encode(cp, slice);
             self.char_len += 1;
+            if (slice.len > 1 and isReordered(cp)) self.reordered = true;
         }
+    }
+
+    /// Whether CP is a right-to-left letter, an Arabic digit or a direction
+    /// control.
+    fn isReordered(cp: u21) bool {
+        return switch (cp) {
+            0x590...0x8ff,
+            0x200f,
+            0x202b,
+            0x202e,
+            0x2067,
+            0xfb1d...0xfdff,
+            0xfe70...0xfeff,
+            0x10800...0x10fff,
+            0x1e800...0x1efff,
+            => true,
+            else => false,
+        };
     }
 
     pub fn clear(self: *SpanContent) void {

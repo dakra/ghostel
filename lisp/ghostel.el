@@ -294,7 +294,7 @@ box-drawing borders, block characters and kitty graphics image rows."
          (set-default sym val)
          (dolist (buf (ghostel-buffer-list))
            (with-current-buffer buf
-             (setq-local line-spacing val)
+             (ghostel--apply-line-spacing)
              (dolist (window (get-buffer-window-list buf nil t))
                (ghostel--adjust-size window t))))))
 
@@ -2955,6 +2955,10 @@ terminal, dropping pending input."
       ('line  (ghostel--line-mode-teardown discard)))
     (setq ghostel--char-mode-override-active nil)
     (setq ghostel--input-mode 'semi-char)
+    ;; Undo what `ghostel--shield-line-spacing' did for line mode.
+    (when (eql line-spacing 0)
+      (setq line-spacing nil)
+      (ghostel--shield-line-spacing))
     (ghostel--sync-read-only)
     (use-local-map ghostel-semi-char-mode-map)
     (setq ghostel--mode-line-tag nil)
@@ -4913,6 +4917,14 @@ carries no user intent); all other modes follow unless a region is active."
                (ghostel--line-mode-on-live-edge-p window)))
     (_ (not (region-active-p)))))
 
+(defun ghostel--lines-to-end (pos)
+  "Return the number of lines from POS to the end of the buffer."
+  ;; `count-lines' narrows the buffer, which costs a full window layout in
+  ;; the next redisplay.
+  (save-excursion
+    (goto-char pos)
+    (- most-positive-fixnum (forward-line most-positive-fixnum))))
+
 (defun ghostel--window-anchored-p (window &optional body-pixel-height)
   "Non-nil if WINDOW is scrolled to follow the live terminal output.
 WINDOW follows the output when the lines from its `window-start' to
@@ -4942,7 +4954,7 @@ holds."
                       (screen-lines (/ (float body-pixel-height)
                                        (float dlh)))
                       (ws (window-start window))
-                      (ws-lines-to-end (count-lines ws (point-max))))
+                      (ws-lines-to-end (ghostel--lines-to-end ws)))
             (<= ws-lines-to-end (1+ (floor screen-lines))))))))
 
 (defun ghostel--anchored-windows (&optional buffer all-frames)
@@ -5095,6 +5107,27 @@ nil.  Call only with the pad cleared - see `ghostel--balance-top-pad'."
              (/ leftover 2))))))
     anchor))
 
+(defun ghostel--partial-redisplay-p (window)
+  "Return non-nil if redisplay is faster without a forced start of WINDOW.
+With a forced start it lays out the window once.  Without, it lays out
+only the repainted rows, if any, or the window up to twice where the
+conditions of `try_window_id' in xdisp.c do not hold.
+WINDOW's buffer must be current."
+  (and (eq window (selected-window))
+       (display-graphic-p)
+       (not (or line-spacing word-wrap show-trailing-whitespace
+                display-line-numbers))
+       ;; `ghostel--balance-top-pad' changes the overlay in each redraw.
+       (eql ghostel--top-pad 0)
+       (null (cdr (ghostel--windows (current-buffer) t)))
+       (pcase ghostel--repainted-region
+         (`(,beg . ,end)
+          ;; A change of more rows is faster with a forced start.
+          (and (> beg (window-start window))
+               (<= (- (ghostel--lines-to-end beg) (ghostel--lines-to-end end))
+                   (/ (window-screen-lines) 5))))
+         (_ t))))
+
 (defun ghostel--anchor-window (&optional window force following)
   "Scroll WINDOW so that the last row is aligned to the bottom of the window.
 In graphical frames, use Emacs's pixel layout for exact bottom alignment.
@@ -5129,7 +5162,9 @@ line mode keeps the user's point."
               (veto (list (with-current-buffer buffer
                             (run-hook-with-args-until-success
                              'ghostel-inhibit-anchor-functions window force))))
-              ((memq (car veto) '(nil keep-point))))
+              ((memq (car veto) '(nil keep-point)))
+              (partial (list (with-current-buffer buffer
+                               (ghostel--partial-redisplay-p window)))))
     (with-selected-window window
       (with-current-buffer buffer
         (let* ((target (point-max))
@@ -5163,7 +5198,12 @@ line mode keeps the user's point."
                (vscroll (if (and cursor-bol (= cursor-bol start))
                             0
                           (nth 1 anchor))))
-          (set-window-start window start)
+          ;; Setting the start makes redisplay lay out the whole window again,
+          ;; also when the position stays the same.
+          (unless (and (car partial)
+                       (= start (window-start window))
+                       (= vscroll (window-vscroll window t)))
+            (set-window-start window start))
           (ghostel--set-window-vscroll window vscroll t t)
           ;; Only a terminal wider than WINDOW has columns to scroll to.
           (when (and (> (window-hscroll window) 0)
@@ -5255,7 +5295,11 @@ them during synchronized output or when BUFFER has no render window."
                 (setq ghostel--pending-redraw nil
                       ghostel--force-next-redraw nil
                       ghostel--repair-pending nil))
-              (ghostel--apply-cursor-style)
+              (let ((type cursor-type))
+                (ghostel--apply-cursor-style)
+                ;; Redisplay does not notice a new `cursor-type' by itself.
+                (unless (equal type cursor-type)
+                  (force-mode-line-update)))
               ;; FOLLOWING=t: the render advanced the cursor while preserving
               ;; window-point, so the pre-render snapshot carries the Emacs-mode
               ;; follow decision.
@@ -5325,6 +5369,23 @@ The buffer's default font height plus its `line-spacing' in pixels.
 Redisplay scales a float `line-spacing' by the frame's char height, not
 by the buffer's font height, and truncates the result."
   (+ (default-font-height) (ghostel--line-spacing-pixels)))
+
+(defun ghostel--apply-line-spacing ()
+  "Set `line-spacing' from `ghostel-line-spacing'.
+Use nil for 0: with any other value redisplay does not update single rows."
+  (setq-local line-spacing (unless (eql ghostel-line-spacing 0)
+                             ghostel-line-spacing))
+  (ghostel--shield-line-spacing))
+
+(defun ghostel--shield-line-spacing (&optional frame)
+  "Set a nil `line-spacing' to 0 where nil does not do.
+That is if the default value or FRAME sets a spacing, and in line mode, where
+Emacs can show wrong text after an edit of Hebrew or Arabic input."
+  (unless (or line-spacing
+              (and (not (eq ghostel--input-mode 'line))
+                   (memq (default-value 'line-spacing) '(nil 0))
+                   (memq (frame-parameter frame 'line-spacing) '(nil 0))))
+    (setq-local line-spacing 0)))
 
 (defun ghostel--line-spacing-pixels ()
   "Return the buffer's nonnegative extra row spacing in logical pixels."
@@ -5521,8 +5582,9 @@ e.g. a later \"emacsclient -t\" session."
   (when (windowp window)
     (ghostel--tty-esc-init (window-frame window))))
 
-(defun ghostel--pre-redisplay (_window)
-  "Render pending terminal state before displaying this buffer."
+(defun ghostel--pre-redisplay (window)
+  "Render pending terminal state before displaying this buffer in WINDOW."
+  (ghostel--shield-line-spacing (window-frame window))
   (when ghostel--pending-redraw
     (ghostel--redraw-now (current-buffer))))
 
@@ -5648,7 +5710,7 @@ of the terminal is closed."
   (setq-local scroll-conservatively 101)
   ;; NBSP is ordinary terminal padding; don't let `nobreak-space' repaint it.
   (setq-local nobreak-char-display nil)
-  (setq-local line-spacing ghostel-line-spacing)
+  (ghostel--apply-line-spacing)
   ;; Shield row geometry from a global `default-text-properties':
   ;; `line-spacing'/`line-height' properties supplied through its fallback
   ;; inflate rendered rows invisibly to the `window-screen-lines' sizing math.

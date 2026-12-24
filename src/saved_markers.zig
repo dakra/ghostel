@@ -130,7 +130,12 @@ pub const SavedBufferMarkers = struct {
 
         for (self.windows.items) |w| {
             _ = env.f("set-window-point", .{ w.window, w.point.pos });
-            _ = env.f("set-window-start", .{ w.window, w.start.pos, env.t() });
+            // Setting the start makes redisplay lay out the whole window again,
+            // also when the position stays the same.
+            const start = env.cast(usize, env.f("window-start", .{w.window}));
+            if (start != w.start.pos) {
+                _ = env.f("set-window-start", .{ w.window, w.start.pos, env.t() });
+            }
         }
 
         self.windows.clearRetainingCapacity();

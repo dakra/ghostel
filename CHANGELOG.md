@@ -14,6 +14,10 @@ All notable changes to this project will be documented in this file.
   and `ghostel-close-stream` go with it.  This needs a native module built
   from this version.
 
+### Changed
+- Small updates such as typed text or a spinner take less CPU time in a
+  graphical frame.  Emacs lays out only the rows that changed.
+
 ## [0.70.0] — 2026-12-30
 
 ### Added

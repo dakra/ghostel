@@ -58,6 +58,22 @@ The `ghostel-test-clean' property is placed by
             (should (= ghostel--term-cols 30))))
       (kill-buffer buf))))
 
+(ert-deftest ghostel-test-reordered-text-sets-line-spacing ()
+  "Text that Emacs reorders for display sets a nil `line-spacing' to 0."
+  :tags '(native)
+  (dolist (case '(("caf\u00e9 \u65e5\u672c \u2502" . nil) ; Latin, Japanese, box drawing
+                  ("\u05e9\u05dc\u05d5\u05dd" . 0)       ; Hebrew
+                  ("\u0663 \u0664" . 0)))                ; Arabic digits
+    (ghostel-test--with-terminal-buffer (buf term 5 40 100)
+      (let ((inhibit-read-only t))
+        (setq-local line-spacing nil)
+        (ghostel--write-vt term (encode-coding-string (car case) 'utf-8))
+        (ghostel--redraw term)
+        (should (eql line-spacing (cdr case)))
+        (setq line-spacing 2)
+        (ghostel--redraw term t)
+        (should (eql line-spacing 2))))))
+
 (ert-deftest ghostel-test-redraw-preserves-mark ()
   "`ghostel--redraw' must keep `mark' stable across the destructive ops.
 Full redraws call `eraseBuffer' and partial redraws `deleteRegion',
