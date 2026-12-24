@@ -20,6 +20,8 @@ All notable changes to this project will be documented in this file.
   host named `ftp.*` gets the `ftp` method.
 
 ### Fixed
+- A row that starts with Hebrew or Arabic text stays at the left edge.  It
+  moved to the right edge, together with the rows below it.
 - An emoji status label and the password label keep the mode line at the
   height of its font.  With an emoji font taller than the text font the
   mode line grew while a label showed, so the terminal lost a row and the

@@ -5398,6 +5398,8 @@ may change freely (`ghostel-compile' finalize relies on this)."
   ;; `visual-line-mode' off resets `truncate-lines', so this has to come first.
   (when global-visual-line-mode (visual-line-mode -1))
   (setq-local truncate-lines t)
+  ;; Rows start at the left edge whatever their text.
+  (setq-local bidi-paragraph-direction 'left-to-right)
   (setq-local scroll-conservatively 101)
   ;; NBSP is ordinary terminal padding; don't let `nobreak-space' repaint it.
   (setq-local nobreak-char-display nil)

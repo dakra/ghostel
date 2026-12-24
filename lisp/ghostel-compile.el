@@ -216,6 +216,8 @@ the same keys work while the command is still executing."
   ;; `truncate-lines' is `permanent-local': the terminal's t would survive
   ;; the mode switch and truncate the joined rows at the window edge.
   (kill-local-variable 'truncate-lines)
+  ;; Rows with Hebrew or Arabic text stay at the left edge.
+  (setq-local bidi-paragraph-direction 'left-to-right)
   ;; The buffer text inherited from the ghostel run carries per-cell `face'
   ;; text-properties written by the native module.  `compilation-mode'
   ;; installs font-lock keywords for error highlighting, and the default
