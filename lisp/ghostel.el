@@ -4743,16 +4743,61 @@ with IGNORE-LINE-AT-END (arity 7), so the arity probes for it; `fboundp'
 would not, since the function predates the form.  Emacs 28 falls back to
 line-count anchoring, exact for ghostel's uniform row heights.")
 
+(defvar ghostel--uniform-windows nil
+  "The windows for which `ghostel--uniform-rows-p' held before the redraw.")
+
+(defun ghostel--uniform-rows-p (window)
+  "Return non-nil if WINDOW shows only rows of the default height.
+Return nil also if its display is out of date or ends before the buffer."
+  (when-let* (((= (window-end window) (point-max)))
+              (first (window-line-height 0 window))
+              (last (window-line-height -1 window)))
+    (pcase-let ((`(,height ,vpos ,ypos ,offbot) last))
+      (= (- (+ ypos height offbot) (nth 2 first))
+         (* (1+ vpos) (with-selected-window window (default-line-height)))))))
+
+(defun ghostel--pixel-anchor-by-rows (window target body-height)
+  "Return the `ghostel--pixel-anchor' of TARGET in WINDOW, or nil.
+Lay out only the rows that fill BODY-HEIGHT at the default line height, and
+of these in `ghostel--uniform-windows' only the repainted ones and those below.
+Return nil when that is off by a row or more, when a row can span several
+screen lines, or when TARGET is not at a line start."
+  (let ((line-height (with-selected-window window (default-line-height))))
+    (save-excursion
+      (goto-char target)
+      (when (and (bolp) truncate-lines (not (eq ghostel--input-mode 'line)))
+        (forward-line (- (ceiling body-height line-height)))
+        (let* ((start (point))
+               (from (if (and (memq window ghostel--uniform-windows)
+                              (<= (window-start window) start))
+                         (max start (or (car ghostel--repainted-region) target))
+                       start))
+               (height (+ (* line-height (how-many "\n" start from))
+                          ;; A height measured from a plain position is short
+                          ;; by the vscroll.
+                          (if (= from target)
+                              0
+                            (+ (window-vscroll window t)
+                               (cdr (window-text-pixel-size
+                                     window from target))))))
+               (excess (- height body-height)))
+          (when (and (< excess line-height)
+                     (or (>= excess 0) (= start (point-min))))
+            (list start (max 0 excess) height)))))))
+
 (defun ghostel--pixel-anchor (window target)
   "Return (START VSCROLL HEIGHT) anchoring TARGET at WINDOW's bottom.
 Ask Emacs redisplay for the exact pixel position that places TARGET at
-the bottom of WINDOW.  HEIGHT is the pixel height of START..TARGET."
+the bottom of WINDOW.  HEIGHT is the pixel height of START..TARGET.
+WINDOW's buffer must be current."
   (when-let* ((body-height (window-body-height window t))
-              ((> body-height 0))
-              (size (window-text-pixel-size
-                     window (cons target (- body-height)) target nil nil))
-              (start (nth 2 size)))
-    (list start (max 0 (- (nth 1 size) body-height)) (nth 1 size))))
+              ((> body-height 0)))
+    (or (ghostel--pixel-anchor-by-rows window target body-height)
+        ;; The cons FROM lays the text out twice: up to START and back.
+        (when-let* ((size (window-text-pixel-size
+                           window (cons target (- body-height)) target nil nil))
+                    (start (nth 2 size)))
+          (list start (max 0 (- (nth 1 size) body-height)) (nth 1 size))))))
 
 (defun ghostel--top-pad-set (pad)
   "Pad PAD pixels above the first row; 0 removes the pad.
@@ -4939,7 +4984,12 @@ them during synchronized output or when BUFFER has no render window."
           ;; before the snapshot so a pause can take ownership of its input.
           (ghostel--line-mode-pre-redraw)
           (let (rendered)
-            (let* ((anchored (ghostel--anchored-windows buffer t))
+            (let* ((ghostel--uniform-windows
+                    ;; First, as selecting another window for a moment makes
+                    ;; Emacs report every display as out of date.
+                    (seq-filter #'ghostel--uniform-rows-p
+                                (get-buffer-window-list buffer nil t)))
+                   (anchored (ghostel--anchored-windows buffer t))
                    ;; Line-mode input is not part of libghostty's grid.  Remove
                    ;; it while native rendering runs, then restore it after
                    ;; rendering.
@@ -5348,6 +5398,8 @@ may change freely (`ghostel-compile' finalize relies on this)."
   ;; `visual-line-mode' off resets `truncate-lines', so this has to come first.
   (when global-visual-line-mode (visual-line-mode -1))
   (setq-local truncate-lines t)
+  ;; Rows start at the left edge whatever their text.
+  (setq-local bidi-paragraph-direction 'left-to-right)
   (setq-local scroll-conservatively 101)
   ;; NBSP is ordinary terminal padding; don't let `nobreak-space' repaint it.
   (setq-local nobreak-char-display nil)

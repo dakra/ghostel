@@ -338,6 +338,111 @@ regressing to a bare `fboundp' check, which is true on Emacs 28 because
   (should (eq (and ghostel--pixel-anchor-supported-p t)
               (>= emacs-major-version 29))))
 
+(ert-deftest ghostel-test-pixel-anchor-row-heights ()
+  "`ghostel--pixel-anchor' starts at the row crossing the window's top.
+Batch frames have no pixel layout, so row heights are faked: 10 pixels
+unless the case lists another.  As in a GUI, the vscroll a window already
+has shortens heights measured from a plain position."
+  (pcase-dolist
+      (`(,rows ,body ,heights ,expected ,two-pass ,setup)
+       ;; Row N holds the text "N"; EXPECTED is (ROW VSCROLL HEIGHT).
+       '((9 50 nil (5 0 50) nil)
+         (9 45 nil (5 5 50) nil)
+         (3 50 nil (1 0 30) nil)
+         ;; Rows a little taller, much taller and shorter than the default.
+         (9 45 (("9" . 14)) (5 9 54) nil)
+         (9 45 (("9" . 15)) (6 0 45) t)
+         (9 50 (("8" . 25) ("7" . 20)) (7 5 55) t)
+         (9 50 (("9" . 5) ("8" . 5)) (4 0 50) t)
+         ;; Rows that can span several screen lines, or an unfinished one.
+         (9 50 nil (5 0 50) t (setq truncate-lines nil))
+         (9 50 nil (5 0 50) t (setq ghostel--input-mode 'line))
+         (9 50 (("9" . 5)) (4 5 55) t (delete-char -1))))
+    (with-temp-buffer
+      (dotimes (i rows) (insert (format "%d\n" (1+ i))))
+      (setq truncate-lines t)
+      (setq-local ghostel--input-mode 'semi-char)
+      (eval setup t)
+      (goto-char 3)
+      (let* ((used nil)
+             (height
+              (lambda (from to)
+                (save-excursion
+                  (goto-char from)
+                  (let ((sum 0))
+                    (while (< (point) to)
+                      (cl-incf sum (alist-get (buffer-substring (point) (line-end-position))
+                                              heights 10 nil #'equal))
+                      (forward-line))
+                    sum)))))
+        (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) body))
+                  ((symbol-function 'default-line-height) (lambda () 10))
+                  ((symbol-function 'window-vscroll) (lambda (&rest _) 3))
+                  ((symbol-function 'window-text-pixel-size)
+                   (lambda (_window from to &rest _)
+                     (if (integerp from)
+                         (cons 0 (- (funcall height from to) 3))
+                       (setq used t)
+                       (save-excursion
+                         (goto-char (car from))
+                         (beginning-of-line)
+                         (while (and (not (bobp))
+                                     (< (funcall height (point) to) (- (cdr from))))
+                           (forward-line -1))
+                         (list 0 (funcall height (point) to) (point)))))))
+          (pcase-let ((`(,start . ,rest)
+                       (ghostel--pixel-anchor (selected-window) (point-max))))
+            (should (equal expected (cons (line-number-at-pos start) rest)))
+            (should (eq two-pass used))
+            (should (= (point) 3))))))))
+
+(ert-deftest ghostel-test-pixel-anchor-repainted-rows ()
+  "`ghostel--pixel-anchor' sees that a redraw made rows taller.
+Row heights are faked: 15 pixels with an \"x\" in the row, else 10."
+  (with-temp-buffer
+    (dotimes (i 9) (insert (format "%d\n" (1+ i))))
+    (setq truncate-lines t)
+    (setq-local ghostel--input-mode 'semi-char)
+    (let ((window (selected-window))
+          (row (lambda (n) (save-excursion (goto-char (point-min))
+                                           (line-beginning-position n))))
+          (height (lambda (from to)
+                    (+ (* 10 (count-lines from to)) (* 5 (how-many "x" from to))))))
+      (cl-letf (((symbol-function 'window-body-height) (lambda (&rest _) 50))
+                ((symbol-function 'default-line-height) (lambda () 10))
+                ((symbol-function 'window-text-pixel-size)
+                 (lambda (_window from to &rest _)
+                   (if (integerp from)
+                       (cons 0 (funcall height from to))
+                     (save-excursion
+                       (goto-char (car from))
+                       (while (< (funcall height (point) to) (- (cdr from)))
+                         (forward-line -1))
+                       (list 0 (funcall height (point) to) (point)))))))
+        (let ((ghostel--uniform-windows (list window))
+              (beg (funcall row 7)))
+          (should (equal (ghostel--pixel-anchor window (point-max))
+                         (list (funcall row 5) 0 50)))
+          (delete-region beg (point-max))
+          (goto-char beg)
+          (insert "x\nx\n\n")
+          (setq ghostel--repainted-region (cons beg (point-max)))
+          (should (equal (ghostel--pixel-anchor window (point-max))
+                         (list (funcall row 6) 0 50))))))))
+
+(ert-deftest ghostel-test-uniform-rows-p ()
+  "One taller row in the window is enough for `ghostel--uniform-rows-p' to fail.
+The rows are 10 pixels high and the first one is cut off by 4."
+  (with-temp-buffer
+    (let ((window (selected-window)) last)
+      (cl-letf (((symbol-function 'window-end) (lambda (&rest _) (point-max)))
+                ((symbol-function 'default-line-height) (lambda () 10))
+                ((symbol-function 'window-line-height)
+                 (lambda (line _window) (if (eql line 0) '(6 0 -4 0) last))))
+        (pcase-dolist (`(,row . ,uniform) '(((7 5 46 3) . t) ((2 5 51 8) . nil) (nil . nil)))
+          (setq last row)
+          (should (eq (and (ghostel--uniform-rows-p window) t) uniform)))))))
+
 (ert-deftest ghostel-test-second-window-does-not-disturb-scrollback ()
   "Opening another window on the buffer does not move a scrolled peer."
   :tags '(native)

@@ -126,6 +126,15 @@ switches the buffer into its view mode."
           (should (eq major-mode 'fundamental-mode)))
       (kill-buffer buf))))
 
+(ert-deftest ghostel-test-mode-fixes-text-direction ()
+  "A row that starts with Hebrew text does not turn its paragraph around."
+  (with-temp-buffer
+    (ghostel-mode)
+    (let ((inhibit-read-only t)
+          (inhibit-modification-hooks t))
+      (insert "\u05e9\u05dc\u05d5\u05dd\nrow\n"))
+    (should (eq (current-bidi-paragraph-direction) 'left-to-right))))
+
 (ert-deftest ghostel-test-mode-shields-default-text-properties ()
   "A global `default-text-properties' does not reach ghostel buffers.
 Its `line-spacing'/`line-height' fallback would inflate rendered rows
