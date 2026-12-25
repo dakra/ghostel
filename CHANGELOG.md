@@ -18,6 +18,9 @@ All notable changes to this project will be documented in this file.
   TRAMP path for a host the shell reports, unless
   `ghostel-tramp-default-method` is set.  TRAMP's own entries count too, so a
   host named `ftp.*` gets the `ftp` method.
+- `ghostel-tramp-shells` has an entry for the `rpc` method of
+  emacs-tramp-rpc, so its terminals start the remote login shell instead of
+  `/bin/sh`.
 
 ### Fixed
 - An emoji status label and the password label keep the mode line at the

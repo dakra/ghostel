@@ -1209,6 +1209,7 @@ ghostel= spawns a shell on the remote host via TRAMP's process machinery.  The
       '(("ssh" login-shell)          ; auto-detect via getent
         ("sshx" login-shell)
         ("scp" login-shell)
+        ("rpc" login-shell)          ; emacs-tramp-rpc
         ("docker" "/bin/sh")))       ; fixed shell for containers
 #+end_src
 
