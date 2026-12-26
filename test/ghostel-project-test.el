@@ -417,6 +417,23 @@ The terminal it is called from does not count as the project's."
             (should (equal ghostel-identity '((kind . exec))))))
       (kill-buffer buf))))
 
+(ert-deftest ghostel-test-init-buffer-killed-in-mode-hook ()
+  "`ghostel--init-buffer' leaves other buffers alone when a hook kills its own."
+  (with-temp-buffer
+    (insert "kept")
+    (let* ((other (current-buffer))
+           (ghostel-mode-hook
+            (list (lambda () (kill-buffer) (set-buffer other)))))
+      (cl-letf (((symbol-function 'ghostel--new) (lambda (&rest _) 'fake))
+                ((symbol-function 'ghostel--set-size) #'ignore)
+                ((symbol-function 'ghostel--apply-palette) #'ignore))
+        (should-error (ghostel--init-buffer
+                       (generate-new-buffer " *ghostel-test-killed*"))
+                      :type 'user-error))
+      (should (equal "kept" (buffer-string)))
+      (should-not buffer-read-only)
+      (should-not ghostel--term))))
+
 (ert-deftest ghostel-test-create-initializes-buffer ()
   "`ghostel--create' creates a buffer and attaches its terminal through init."
   (let (buf)

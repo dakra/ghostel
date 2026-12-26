@@ -2052,6 +2052,22 @@ drops the `permanent-local' property upstream this test catches it."
                 (should (equal default-directory target))))
           (kill-buffer buf))))))
 
+(ert-deftest ghostel-test-compile-prepare-buffer-killed-in-mode-hook ()
+  "Preparing a buffer leaves other buffers alone when a hook kills it."
+  (with-temp-buffer
+    (let* ((other (current-buffer))
+           (map (current-local-map))
+           (ghostel-mode-hook
+            (list (lambda () (kill-buffer) (set-buffer other)))))
+      (cl-letf (((symbol-function 'ghostel--load-module) #'ignore))
+        (should-error (ghostel-compile--prepare-buffer
+                       " *ghostel-prepare-test*" "/tmp/")
+                      :type 'user-error))
+      (should-not ghostel-identity)
+      (should-not buffer-read-only)
+      (should-not ghostel-compile-toggle-mode)
+      (should (eq map (current-local-map))))))
+
 (ert-deftest ghostel-test-compile-spawn-disables-adaptive-read-buffering ()
   "`ghostel-compile--spawn' must disable adaptive read buffering.
 It must also raise `read-process-output-max'.  Same reason as

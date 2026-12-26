@@ -36,6 +36,10 @@ All notable changes to this project will be documented in this file.
 - A program that tracks the mouse gets the button release when the input
   mode changed while the button was held.  It was left with the button down
   until the next click.
+- A buffer killed while its `ghostel-mode-hook` or `ghostel-pre-spawn-hook`
+  runs, as by a timer when a hook function waits for a process, signals an
+  error.  The terminal was set up or its program started in another buffer
+  instead, which erased that buffer's text or replaced its process.
 
 ## [0.69.0] — 2026-12-16
 

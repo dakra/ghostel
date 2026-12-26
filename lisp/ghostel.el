@@ -4345,7 +4345,10 @@ for the native child process."
     ;; bound to the about-to-be-spawned env, so hook functions can
     ;; `setenv' to inject/override entries that the child inherits.
     ;; See `ghostel-pre-spawn-hook'.
-    (run-hooks 'ghostel-pre-spawn-hook)
+    (let ((buffer (current-buffer)))
+      (run-hooks 'ghostel-pre-spawn-hook)
+      (unless (buffer-live-p buffer)
+        (user-error "Cannot start %s in dead buffer" program)))
     (ghostel--spawn-process program program-args remote-p)))
 
 (defun ghostel--spawn-process (program program-args remote-p)
@@ -5553,7 +5556,10 @@ spawn after initialization.  With BRIDGED non-nil none will be, and
       (user-error "Buffer %s already has a running ghostel process"
                   (buffer-name buffer)))
     (unless (derived-mode-p 'ghostel-mode)
-      (ghostel-mode))
+      (ghostel-mode)
+      ;; A mode hook that waits for a process can get BUFFER killed.
+      (unless (buffer-live-p buffer)
+        (user-error "Cannot initialize dead buffer as ghostel terminal")))
     (when ghostel--redraw-timer
       (cancel-timer ghostel--redraw-timer))
     (when ghostel--plain-link-detection-timer

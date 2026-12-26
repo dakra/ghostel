@@ -724,6 +724,20 @@ intact (with-editor's `with-editor--setup' reads `default-directory')."
         (should (ghostel-test--terminal-text-line-p
                  "GHOSTEL_PRE_SPAWN_TEST=ok" text))))))
 
+(ert-deftest ghostel-test-spawn-pty-killed-in-pre-spawn-hook ()
+  "No process starts when `ghostel-pre-spawn-hook' kills the buffer."
+  (with-temp-buffer
+    (let* ((other (current-buffer))
+           (ghostel-pre-spawn-hook
+            (list (lambda () (kill-buffer) (set-buffer other))))
+           spawned)
+      (cl-letf (((symbol-function 'ghostel--spawn-process)
+                 (lambda (&rest _) (setq spawned t))))
+        (with-current-buffer (generate-new-buffer " *ghostel-test-killed*")
+          (should-error (ghostel--spawn-pty "/bin/sh" nil nil)
+                        :type 'user-error)))
+      (should-not spawned))))
+
 (ert-deftest ghostel-test-child-cwd-follows-default-directory-with-tilde ()
   "Child process starts in `default-directory', including abbreviated home paths."
   :tags '(native)

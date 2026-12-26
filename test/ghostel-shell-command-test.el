@@ -101,6 +101,16 @@
                                         (ghostel-test--terminal-text)))))
           (when (buffer-live-p buf) (kill-buffer buf)))))))
 
+(ert-deftest ghostel-test-shell-command-killed-in-mode-hook ()
+  "`ghostel-shell-command' leaves other buffers alone when a hook kills its own."
+  (with-temp-buffer
+    (let* ((other (current-buffer))
+           (ghostel-mode-hook
+            (list (lambda () (kill-buffer) (set-buffer other)))))
+      (should-error (ghostel-shell-command "true" " *ghostel-shell-command-test*")
+                    :type 'user-error)
+      (should-not (local-variable-p 'ghostel-kill-buffer-on-exit)))))
+
 (ert-deftest ghostel-test-shell-command-rejects-empty-command ()
   "An empty command, or a lone &, signals `user-error'."
   (should-error (ghostel-shell-command "") :type 'user-error)

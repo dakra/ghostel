@@ -730,6 +730,8 @@ the rendered buffer remains read-only in both cases."
       ;; also fired, but also made state-reset implicit; make it
       ;; explicit here so this helper doesn't have two code paths.
       (ghostel-mode)
+      (unless (buffer-live-p buffer)
+        (user-error "Cannot initialize dead buffer as ghostel terminal"))
       (setq ghostel-identity
             (if-let* ((proj (and (not (file-remote-p dir))
                                  (project-current nil))))

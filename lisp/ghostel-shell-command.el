@@ -85,7 +85,9 @@ Returns the buffer."
       (setq default-directory directory)
       ;; Before display, so `display-buffer-alist' rules can match the mode.
       (unless (derived-mode-p 'ghostel-mode)
-        (ghostel-mode))
+        (ghostel-mode)
+        (unless (buffer-live-p buffer)
+          (user-error "Cannot initialize dead buffer as ghostel terminal")))
       (setq-local ghostel-kill-buffer-on-exit nil))
     (display-buffer buffer '(nil (allow-no-window . t)))
     (ghostel-exec buffer shell (list switch command)
