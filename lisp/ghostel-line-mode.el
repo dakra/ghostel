@@ -29,6 +29,7 @@
 (declare-function ghostel--open-link "ghostel")
 (declare-function ghostel--redraw "ghostel-module"
                   (term &optional full force-sync))
+(declare-function ghostel--redraw-now "ghostel" (buffer &optional force))
 (declare-function ghostel--schedule-link-detection "ghostel")
 (declare-function ghostel--sync-read-only "ghostel")
 (declare-function ghostel--send-encoded "ghostel")
@@ -36,6 +37,7 @@
 (declare-function ghostel--write-pty "ghostel-module")
 (declare-function ghostel-alt-screen-p "ghostel")
 (declare-function ghostel-beginning-of-input-or-line "ghostel")
+(declare-function ghostel-cursor-point "ghostel")
 (declare-function ghostel-input-start-point "ghostel")
 (declare-function bash-completion-capf-nonexclusive "bash-completion")
 (declare-function bash-completion-require-process "bash-completion")
@@ -45,6 +47,8 @@
 (defvar ghostel--cursor-pos)
 (defvar ghostel--input-mode)
 (defvar ghostel--mode-line-tag)
+(defvar ghostel--pending-redraw)
+(defvar ghostel--redraw-timer)
 (defvar ghostel--term)
 (defvar ghostel--term-cols)
 
@@ -173,6 +177,9 @@ duplicating the prefix when the shell echoes our line back.")
 Set by `ghostel--line-mode-enter'; tells `ghostel--line-mode-pre-redraw'
 not to auto-pause line mode merely because the alt screen is up.
 Cleared by `ghostel--line-mode-teardown'.")
+
+(defvar-local ghostel--line-mode-entering nil
+  "Non-nil while line-mode entry synchronizes and adopts terminal input.")
 
 (defvar-local ghostel--pending-initial-line-mode nil
   "Non-nil to enter line mode at the first prompt of a fresh terminal.
@@ -320,6 +327,48 @@ any input bytes yet, so the renderer hasn't painted the property."
       (or (next-single-property-change start 'ghostel-input nil (point-max))
           (point-max))
     start))
+
+(defun ghostel--line-mode-adopted-input-end (start)
+  "Return the end of real shell input in the rendered span at START.
+When the live terminal cursor splits the rendered `ghostel-input' span
+and the suffix is an app-drawn autosuggestion, leave that suffix outside
+line mode.  A cursor inside ordinary input does not truncate it."
+  (let* ((rendered-end (ghostel--line-mode-input-end-pos start))
+         (cursor (ghostel-cursor-point))
+         (suggestion-end
+          (and cursor (< start cursor rendered-end)
+               (ghostel--suggestion-end cursor rendered-end (1- cursor))))
+         (tail-ok
+          (and suggestion-end
+               (ghostel--suggestion-tail-p suggestion-end rendered-end))))
+    (if tail-ok
+        cursor
+      rendered-end)))
+
+(defun ghostel--suggestion-tail-p (suggestion-end rendered-end)
+  "Non-nil when text after SUGGESTION-END is only RPROMPT layout.
+RENDERED-END bounds the renderer's contiguous input span.  An empty tail
+is accepted.  A non-empty tail must start with at least two unstyled spaces
+before a styled right prompt; a directly adjacent style run remains real
+input."
+  (or (= suggestion-end rendered-end)
+      (let ((pos suggestion-end))
+        (while (and (< pos rendered-end)
+                    (eq (char-after pos) ?\s)
+                    (null (get-text-property pos 'face)))
+          (setq pos (1+ pos)))
+        (and (>= (- pos suggestion-end) 2)
+             (< pos rendered-end)
+             (get-text-property pos 'face)))))
+
+(defun ghostel--line-mode-sync-render ()
+  "Materialize pending terminal output before adopting rendered input.
+The shell may repaint its autosuggestion asynchronously after the last
+key.  Consume an already scheduled redraw so line-mode entry reads one
+consistent cursor, face, and `ghostel-input' snapshot."
+  (when (and ghostel--term
+             (or ghostel--pending-redraw ghostel--redraw-timer))
+    (ghostel--redraw-now (current-buffer) t)))
 
 (defun ghostel--line-mode-trim-trailing-blank (start)
   "Delete `[START, point-max)' if the region is pure whitespace.
@@ -476,6 +525,13 @@ deferred retry.
 
 Assumes `ghostel--term' is non-nil and the buffer is not already
 in line mode (the interactive entry validates these)."
+  (unless ghostel--line-mode-entering
+    (let ((ghostel--line-mode-entering t))
+      (ghostel--line-mode-sync-render)
+      (ghostel--line-mode-enter-1))))
+
+(defun ghostel--line-mode-enter-1 ()
+  "Enter line mode after pending terminal output has been synchronized."
   (let ((prompt-end (ghostel-input-start-point))
         (was-frozen (eq ghostel--input-mode 'copy)))
     (when prompt-end
@@ -503,7 +559,7 @@ in line mode (the interactive entry validates these)."
       ;; renderer painted those cells with `ghostel-input'.  Adopt
       ;; the span as the initial line-mode input so the user does not
       ;; lose their typing.
-      (let ((input-end (ghostel--line-mode-input-end-pos prompt-end)))
+      (let ((input-end (ghostel--line-mode-adopted-input-end prompt-end)))
         ;; Trim only PURE-whitespace tails past the input.  Status
         ;; bars / multi-line UI drawn below the prompt row stay put.
         (ghostel--line-mode-trim-trailing-blank input-end)
@@ -639,39 +695,47 @@ the frame's palette on a terminal frame."
       (and (< mx 192)                   ; dim (channels are 0-255)
            (< (- mx mn) 51)))))         ; grey
 
-(defun ghostel--suggestion-p (beg end ref)
-  "Non-nil when [BEG, END) looks like an app-drawn autosuggestion.
-That is one greyed-out face from BEG to END whose color differs from the
-color at REF.  Single spaces between words may be unstyled, as the
-renderer drops a style a space cannot show.  A leading cell in inverse video,
-an app's own cursor drawn on the suggestion's first character, is skipped."
-  (let ((face (get-text-property beg 'face)))
+(defun ghostel--suggestion-end (beg limit ref)
+  "Return the end of an app-drawn autosuggestion at BEG, or nil.
+Scan no farther than LIMIT.  The suggestion is one greyed-out face run
+whose color differs from the color at REF.  Single spaces between words
+may be unstyled, as the renderer drops a style a space cannot show.  A
+leading cell in inverse video, an app's own cursor drawn on the first
+suggestion character, is included in the returned span."
+  (let ((start beg)
+        (face (get-text-property beg 'face)))
     (when (and (consp face) (plist-get face :inverse-video)
-               (< (1+ beg) end))
-      (setq beg (1+ beg))))
-  (let ((face (get-text-property beg 'face))
-        (color (ghostel--fg-color beg))
-        (pos beg))
-    (and (< beg end)
-         color
-         (not (equal color (ghostel--fg-color ref)))
-         (ghostel--greyed-out-p color)
-         (progn
-           (while (and (< pos end)
-                       (or (equal (get-text-property pos 'face) face)
-                           (and (eq (char-after pos) ?\s)
-                                (null (get-text-property pos 'face))
-                                (< (1+ pos) end)
-                                (equal (get-text-property (1+ pos) 'face)
-                                       face))))
-             (setq pos (next-single-property-change pos 'face nil end)))
-           (>= pos end)))))
+               (< (1+ beg) limit))
+      (setq beg (1+ beg)
+            face (get-text-property (1+ start) 'face)))
+    (let ((color (ghostel--fg-color beg))
+          (pos beg))
+      (when (and (< beg limit)
+                 color
+                 (not (equal color (ghostel--fg-color ref)))
+                 (ghostel--greyed-out-p color))
+        (while (and (< pos limit)
+                    (or (equal (get-text-property pos 'face) face)
+                        (and (eq (char-after pos) ?\s)
+                             (null (get-text-property pos 'face))
+                             (< (1+ pos) limit)
+                             (equal (get-text-property (1+ pos) 'face)
+                                    face))))
+          (setq pos (next-single-property-change pos 'face nil limit)))
+        (and (> pos beg) pos)))))
+
+(defun ghostel--suggestion-p (beg end ref)
+  "Non-nil when [BEG, END) is one app-drawn autosuggestion.
+REF is the real input cell whose foreground is used for comparison."
+  (equal (ghostel--suggestion-end beg end ref) end))
 
 (defun ghostel--line-mode-hide-suggestion (&rest _)
   "Hide an app-drawn autosuggestion after a non-empty line-mode input.
 The app never sees line-mode typing, so its suggestion is stale once the
-user types.  The suggestion is the text from the input end to the row's
-last non-blank character when `ghostel--suggestion-p' accepts it."
+user types.  Prefer the contiguous `ghostel-input' span after the input
+end, so padding or a right prompt later on the row is not folded into the
+candidate.  Without that property, fall back to the row's last non-blank
+character."
   (save-restriction
     (widen)
     (remove-overlays (point-min) (point-max) 'ghostel-suggestion t)
@@ -680,13 +744,18 @@ last non-blank character when `ghostel--suggestion-p' accepts it."
           (end (and (markerp ghostel--line-input-end)
                     (marker-position ghostel--line-input-end))))
       (when (and start end (< start end) (> start (point-min)))
-        (let ((last (save-excursion
-                      (goto-char end)
-                      (end-of-line)
-                      (skip-chars-backward " \t" end)
-                      (point))))
-          (when (ghostel--suggestion-p end last (1- start))
-            (let ((ov (make-overlay end last nil t nil)))
+        (let* ((last (save-excursion
+                       (goto-char end)
+                       (end-of-line)
+                       (skip-chars-backward " \t" end)
+                       (point)))
+               (suggestion-end
+                (ghostel--suggestion-end end last (1- end))))
+          ;; Compare with the last real input cell, not the prompt.
+          ;; A prompt may intentionally use the same grey as the
+          ;; suggestion, while typed input uses its own foreground.
+          (when suggestion-end
+            (let ((ov (make-overlay end suggestion-end nil t nil)))
               (overlay-put ov 'ghostel-suggestion t)
               (overlay-put ov 'invisible t)
               (overlay-put ov 'evaporate t))))))))
@@ -840,10 +909,11 @@ prompt is locatable — covers the case where the shell prints its
 new prompt one or more redraws after libghostty leaves the alt
 screen.  Also drives the deferred startup entry when
 `ghostel-initial-input-mode' is `line'."
-  (when (and ghostel--line-mode-paused
-             (not (ghostel-alt-screen-p)))
-    (ghostel--line-mode-try-resume))
-  (ghostel--line-mode-maybe-enter-initial))
+  (unless ghostel--line-mode-entering
+    (when (and ghostel--line-mode-paused
+               (not (ghostel-alt-screen-p)))
+      (ghostel--line-mode-try-resume))
+    (ghostel--line-mode-maybe-enter-initial)))
 
 (defun ghostel--line-mode-maybe-enter-initial ()
   "Enter line mode once the first prompt renders, if armed at startup.
