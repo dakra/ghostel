@@ -193,10 +193,10 @@ pub fn ptyWriteFromTerminal(self: *Self, data: []const u8) void {
     self.ptyWrite(data) catch {};
 }
 
-/// Replace the terminal with the snapshot DATA.  The terminal must have no
-/// native process, and its VT parser must be in the ground state, which a
-/// terminal that has seen no output satisfies.
-pub fn restoreSnapshot(self: *Self, env: emacs.Env, data: []const u8) !void {
+/// Replace the terminal with the snapshot DATA and return its title, "" for
+/// none.  The terminal must have no native process, and its VT parser must be
+/// in the ground state, which a terminal that has seen no output satisfies.
+pub fn restoreSnapshot(self: *Self, env: emacs.Env, data: []const u8) !emacs.Value {
     try self.lock();
     defer self.unlock();
     if (self.process != null) return error.TerminalHasProcess;
@@ -237,6 +237,7 @@ pub fn restoreSnapshot(self: *Self, env: emacs.Env, data: []const u8) !void {
         .ground => {},
         .bytes => |bytes| self.stream.nextSlice(bytes),
     }
+    return env.makeString(self.terminal.getTitle() orelse "");
 }
 
 pub fn effect(_: *Self, comptime func: []const u8, args: anytype) void {
@@ -602,7 +603,7 @@ pub const emacs_functions = [_]emacs.FunctionEntry{
         .doc =
         \\Replace TERM's state with the snapshot DATA.
         \\
-        \\See `ghostel-restore-snapshot'.
+        \\Return the title it has, "" for none.  See `ghostel-restore-snapshot'.
         \\
         \\(ghostel--restore-snapshot TERM DATA)
         ,
@@ -610,8 +611,7 @@ pub const emacs_functions = [_]emacs.FunctionEntry{
             pub fn call(env: emacs.Env, _: isize, args: [*c]emacs.Value) !emacs.Value {
                 const term = env.getUserPtr(Self, args[0]) orelse return error.InvalidTerminalHandle;
                 const raw = try env.extractStringAlloc(module_alloc, args[1], &term.string_buffer);
-                try term.restoreSnapshot(env, raw);
-                return env.t();
+                return try term.restoreSnapshot(env, raw);
             }
         },
     },

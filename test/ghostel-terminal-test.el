@@ -781,7 +781,8 @@ state from the wrong buffer after feeding output to the native module."
                                         (point-min) (line-end-position)))))))
 
 (defun ghostel-test--snapshot-fixture ()
-  "Return the snapshot bytes of ghostty's testdata at the pinned commit."
+  "Return the snapshot bytes of ghostty's testdata at the pinned commit.
+The snapshot has no title."
   (with-temp-buffer
     (insert-file-contents
      (expand-file-name "fixtures/snapshot-unknown-records-v1.hex"
@@ -791,6 +792,38 @@ state from the wrong buffer after feeding output to the native module."
            (mapcar (lambda (byte) (string-to-number byte 16))
                    (split-string
                     (replace-regexp-in-string "#.*" "" (buffer-string)))))))
+
+(defun ghostel-test--crc32c (bytes)
+  "Return the CRC32C of the unibyte string BYTES."
+  (let ((crc #xffffffff))
+    (mapc (lambda (byte)
+            (setq crc (logxor crc byte))
+            (dotimes (_ 8)
+              (setq crc (logxor (ash crc -1)
+                                (if (= 1 (logand crc 1)) #x82f63b78 0)))))
+          bytes)
+    (logxor crc #xffffffff)))
+
+(defun ghostel-test--titled-snapshot-fixture (title)
+  "Return the bytes of `ghostel-test--snapshot-fixture' with TITLE set."
+  (let* ((snapshot (ghostel-test--snapshot-fixture))
+         (title (encode-coding-string title 'utf-8-unix))
+         (u32 (lambda (n)
+                (apply #'unibyte-string
+                       (mapcar (lambda (shift) (logand (ash n shift) 255))
+                               '(0 -8 -16 -24)))))
+         ;; The terminal record: a tag, the payload's length and its CRC,
+         ;; then the payload, which ends with the length of the title.
+         (start (string-search "\1\0\x90\3\0\0" snapshot))
+         (end (+ start 10 #x390))
+         (payload (concat (substring snapshot (+ start 10) (- end 4))
+                          (funcall u32 (length title)) title))
+         (head (concat "\1\0" (funcall u32 (length payload)))))
+    (concat (substring snapshot 0 start)
+            head
+            (funcall u32 (ghostel-test--crc32c (concat head payload)))
+            payload
+            (substring snapshot end))))
 
 (ert-deftest ghostel-test-snapshot-restore ()
   "A snapshot restores the screen and the terminal keeps accepting output."
@@ -843,6 +876,29 @@ state from the wrong buffer after feeding output to the native module."
         (ghostel-restore-snapshot (ghostel-test--snapshot-fixture)))
       (should (equal (list term) applied))
       (should ghostel--force-next-redraw))))
+
+(ert-deftest ghostel-test-snapshot-restore-title ()
+  "`ghostel-restore-snapshot' takes over the snapshot's title, also none."
+  :tags '(native)
+  (ghostel-test--with-terminal-buffer (buffer term 25 80 1000)
+    (ghostel-restore-snapshot (ghostel-test--titled-snapshot-fixture "✳ Título"))
+    (should (equal "✳ Título" ghostel-title))
+    (ghostel-restore-snapshot (ghostel-test--snapshot-fixture))
+    (should-not ghostel-title)))
+
+(ert-deftest ghostel-test-snapshot-restore-buffer-name-error ()
+  "An error of `ghostel-buffer-name-function' does not fail the restore."
+  :tags '(native)
+  (ghostel-test--with-terminal-buffer (buffer term 25 80 1000)
+    (let* ((debug-on-error nil)
+           (invalidated nil)
+           (ghostel-buffer-name-function (lambda (_title) (error "Bad name"))))
+      (cl-letf (((symbol-function 'ghostel--invalidate)
+                 (lambda () (setq invalidated t))))
+        (ghostel-restore-snapshot
+         (ghostel-test--titled-snapshot-fixture "title")))
+      (should invalidated)
+      (should (equal "title" ghostel-title)))))
 
 (ert-deftest ghostel-test-snapshot-restore-read-only-buffer ()
   "`ghostel-restore-snapshot' replaces a read-only buffer's text."

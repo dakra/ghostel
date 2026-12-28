@@ -1620,16 +1620,19 @@ redraw to take effect."
   "Replace this terminal's state with the libghostty snapshot DATA.
 DATA is a unibyte string in the format of ghostel's libghostty version.
 Call this before the terminal has seen any output."
-  (let ((inhibit-read-only t)
-        (inhibit-modification-hooks t))
-    (ghostel--restore-snapshot ghostel--term data))
-  ;; The snapshot's size stays; this reapplies the cell size in pixels.
-  (ghostel--set-size-with-cell-dims ghostel--term
-                                    ghostel--term-rows ghostel--term-cols)
-  (ghostel--apply-palette ghostel--term)
-  (ghostel--apply-bold-config ghostel--term)
-  (setq ghostel--force-next-redraw t)
-  (ghostel--invalidate))
+  (let ((title (let ((inhibit-read-only t)
+                     (inhibit-modification-hooks t))
+                 (ghostel--restore-snapshot ghostel--term data))))
+    ;; The snapshot's size stays; this reapplies the cell size in pixels.
+    (ghostel--set-size-with-cell-dims ghostel--term
+                                      ghostel--term-rows ghostel--term-cols)
+    (ghostel--apply-palette ghostel--term)
+    (ghostel--apply-bold-config ghostel--term)
+    (setq ghostel--force-next-redraw t)
+    ;; This calls the user's `ghostel-buffer-name-function'.
+    (with-demoted-errors "ghostel: error setting the title: %S"
+      (ghostel--set-title title))
+    (ghostel--invalidate)))
 
 
 ;;; Key sending
@@ -3681,7 +3684,7 @@ For a name function that reads more than the title and the directory."
      (funcall ghostel-buffer-name-function ghostel-title))))
 
 (defun ghostel--set-title (title)
-  "Record TITLE from OSC 0/2 and update the buffer title.
+  "Record the terminal's TITLE and update the buffer title.
 A nil or empty TITLE clears it."
   (setq ghostel--osc-title (and title (not (string= "" title)) title))
   (ghostel--update-title))
