@@ -357,6 +357,7 @@ jobs:
             git
             make
             mingw-w64-ucrt-x86_64-emacs
+            mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-python
 
       - name: Download native module
