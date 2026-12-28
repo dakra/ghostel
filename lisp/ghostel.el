@@ -933,6 +933,11 @@ One of `semi-char', `char', `copy', `emacs', or `line'.  See
 `ghostel-semi-char-mode', `ghostel-char-mode', `ghostel-copy-mode',
 `ghostel-emacs-mode', and `ghostel-line-mode'.")
 
+(defun ghostel-input-mode ()
+  "Return the current Ghostel input mode.
+The result is one of `semi-char', `char', `copy', `emacs', or `line'."
+  ghostel--input-mode)
+
 (defvar-local ghostel--process nil
   "Lifecycle process object for the terminal.
 This is the shell process when Emacs owns the PTY, or the event pipe
