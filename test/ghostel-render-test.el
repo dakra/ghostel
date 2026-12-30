@@ -41,6 +41,38 @@ The `ghostel-test-clean' property is placed by
 
 ;;; Redraw harness and buffer invariants
 
+(ert-deftest ghostel-test-render-window-follows-mixed-frame-selection ()
+  "Mixed graphical and terminal windows follow selection recency."
+  (let ((windows '(gui tty))
+        (use-times '((gui . 10) (tty . 20))))
+    (cl-letf (((symbol-function 'ghostel--windows)
+               (lambda (&rest _) windows))
+              ((symbol-function 'window-frame) #'identity)
+              ((symbol-function 'display-graphic-p)
+               (lambda (frame) (memq frame '(gui gui2))))
+              ((symbol-function 'window-use-time)
+               (lambda (window) (alist-get window use-times))))
+      (should (eq (ghostel--get-render-window (current-buffer)) 'tty))
+      (setq use-times '((gui . 30) (tty . 20)))
+      (should (eq (ghostel--get-render-window (current-buffer)) 'gui))
+      (setq windows '(gui2 gui) use-times '((gui2 . 10) (gui . 30)))
+      (should (eq (ghostel--get-render-window (current-buffer)) 'gui2)))))
+
+(ert-deftest ghostel-test-focus-refreshes-pending-frame-cell-size ()
+  "A focus change refreshes cell metrics even if no redraw completed."
+  (ghostel-test--with-compile-buffer buffer
+    (let ((ghostel--term 'terminal)
+          (ghostel--focus-state t)
+          (ghostel--rendered-frame 'gui)
+          (ghostel--size-frame 'tty))
+      (cl-letf (((symbol-function 'buffer-list) (lambda (&rest _) (list buffer)))
+                ((symbol-function 'ghostel-buffer-focused-p) (lambda (_) t))
+                ((symbol-function 'ghostel--get-render-window) (lambda (_) 'gui))
+                ((symbol-function 'window-frame) #'identity)
+                ((symbol-function 'ghostel-status--acknowledge-seen) #'ignore))
+        (ghostel--focus-change)
+        (should ghostel--pending-redraw)))))
+
 (ert-deftest ghostel-test-size-vars-follow-committed-resize ()
   "`ghostel--term-rows' and `ghostel--term-cols' update when resize commits."
   :tags '(native)
