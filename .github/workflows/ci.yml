@@ -75,6 +75,10 @@ jobs:
         with:
           version: 0.17.0  # Minimum in build.zig.zon.
 
+      - name: Fetch Zig packages
+        uses: ./.github/actions/fetch-zig-packages
+        timeout-minutes: 10
+
       - name: Run pure-Zig unit tests
         shell: bash
         run: |
@@ -248,6 +252,10 @@ jobs:
         with:
           version: 0.17.1
           cache-key: ${{ matrix.platform }}-zig-0.17.1
+
+      - name: Fetch Zig packages
+        uses: ./.github/actions/fetch-zig-packages
+        timeout-minutes: 10
 
       - name: Download ConPTY runtime
         if: runner.os == 'Windows'

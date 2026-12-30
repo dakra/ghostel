@@ -70,6 +70,10 @@ jobs:
           version: 0.17.1
           cache-key: ${{ matrix.platform }}-zig-0.17.1
 
+      - name: Fetch Zig packages
+        uses: ./.github/actions/fetch-zig-packages
+        timeout-minutes: 10
+
       - name: Download ConPTY runtime
         if: runner.os == 'Windows'
         shell: pwsh
