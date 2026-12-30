@@ -256,6 +256,92 @@ process/spawn/terminal sections are skipped."
       (when (get-buffer "*ghostel-debug*")
         (kill-buffer "*ghostel-debug*")))))
 
+(ert-deftest ghostel-test-debug-info-reads-buffer-local-values ()
+  "`ghostel-debug-info' reports values local to the invoking buffer."
+  (let ((display-buffer-overriding-action '(display-buffer-no-window))
+        (inhibit-message t)
+        (ghostel--terminfo-warned t))
+    (unwind-protect
+        (save-window-excursion
+          (with-temp-buffer
+            (set-window-buffer (selected-window) (current-buffer))
+            (setq-local ghostel-glyph-scale-floor 0.7)
+            (dolist (truncate '(t nil))
+              (setq-local truncate-lines truncate)
+              (ghostel-debug-info)
+              (with-current-buffer "*ghostel-debug*"
+                (let ((content (buffer-string)))
+                  (should (string-match-p
+                           (format "^Truncate lines:      %s$" truncate)
+                           content))
+                  (should (string-match-p
+                           "^ghostel-glyph-scale-floor: 0\\.7\n  default: 0\\.0$"
+                           content)))))))
+      (when (get-buffer "*ghostel-debug*")
+        (kill-buffer "*ghostel-debug*")))))
+
+(ert-deftest ghostel-test-debug-info-hides-environment-values ()
+  "`ghostel-debug-info' names the `ghostel-environment' variables only."
+  (require 'tramp)
+  (let ((display-buffer-overriding-action '(display-buffer-no-window))
+        (inhibit-message t)
+        (ghostel--terminfo-warned t)
+        (token "API_TOKEN=s3cret=s3cret \"s3cret'\ns3cret"))
+    (unwind-protect
+        (save-window-excursion
+          (dolist (dir '("/tmp/" "/ssh:host.example.com:/tmp/"))
+            (ghostel-test--with-compile-buffer buf
+              (setq-local default-directory dir)
+              (setq-local ghostel-environment (list token "my:key=s3cret" "TERM=xterm"
+                                nil "UNSET_ME"))
+              (setq-local ghostel-debug--spawn-capture
+                          (list :time (current-time) :cols 80 :rows 24
+                                :filter-cap 0 :filter-bytes 0 :send-cap 0
+                                :executed-command
+                                (list "/bin/sh" "-c"
+                                      (concat "( env "
+                                              (mapconcat
+                                               #'tramp-shell-quote-argument
+                                               (list token "my:key=s3cret"
+                                                     "/bin/sh" "-c"
+                                                     "TERM=xterm-ghostty bash")
+                                               " ")
+                                              " )"))))
+              (ghostel-debug-info)
+              (with-current-buffer "*ghostel-debug*"
+                (let ((content (buffer-string)))
+                  (should (string-match-p "^  API_TOKEN=…$" content))
+                  (should (string-match-p "^  UNSET_ME$" content))
+                  (should (string-match-p
+                           (concat "^ghostel-environment: (\"API_TOKEN=…\""
+                                   " \"my:key=…\" \"TERM=…\" nil \"UNSET_ME\")$")
+                           content))
+                  (should (string-search
+                           (concat "( env API_TOKEN\\=… my\\:key\\=… /bin/sh -c"
+                                   " TERM\\=xterm-ghostty\\ bash )")
+                           content))
+                  (should-not (string-match-p "s3cret" content)))))))
+      (when (get-buffer "*ghostel-debug*")
+        (kill-buffer "*ghostel-debug*")))))
+
+(ert-deftest ghostel-test-debug-cjk-font ()
+  "`ghostel-debug--cjk-font' reports the font name and its width in cells."
+  (let ((font (list 'mock-font))
+        (glyphs (vector (vector 0 0 ?中 1 24 0 24 20 4 nil))))
+    (cl-letf (((symbol-function 'font-at)
+               (lambda (_pos &optional _window _string) font))
+              ((symbol-function 'query-font)
+               (lambda (_font) ["Mock" "mock.ttf" 24 24 20 4 12 12 nil]))
+              ((symbol-function 'font-get-glyphs)
+               (lambda (_font _from _to &optional _object) glyphs))
+              ((symbol-function 'default-font-width) (lambda () 10)))
+      (should (equal (ghostel-debug--cjk-font (selected-window))
+                     "Mock, 24 px wide (2.40 cells)"))
+      (setq glyphs (vector nil))
+      (should (equal (ghostel-debug--cjk-font (selected-window)) "(none)"))
+      (setq font nil)
+      (should (equal (ghostel-debug--cjk-font (selected-window)) "(none)")))))
+
 (ert-deftest ghostel-test-debug-info-compile-run-section ()
   "`ghostel-debug-info' reports run facts in a finished compile buffer.
 The Compile run section must show command, launch mode, finish time

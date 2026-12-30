@@ -42,6 +42,7 @@
 (declare-function ghostel--cursor-row-text "ghostel")
 (declare-function ghostel--remote-shell-p "ghostel")
 (declare-function ghostel--password-prompt-detected-p "ghostel")
+(declare-function tramp-shell-quote-argument "tramp" (s))
 (defvar ghostel--password-mode-p)
 (defvar ghostel--password-tty)
 
@@ -746,12 +747,50 @@ will render."
 
 ;;; Environment diagnostics
 
+(defun ghostel-debug--environment (buffer)
+  "Return BUFFER's `ghostel-environment' without the variables' values."
+  (mapcar (lambda (entry)
+            (if-let* ((pos (and (stringp entry) (string-search "=" entry))))
+                (concat (substring entry 0 (1+ pos)) "…")
+              entry))
+          (buffer-local-value 'ghostel-environment buffer)))
+
+(defun ghostel-debug--hide-command-environment (buffer)
+  "Hide BUFFER's `ghostel-environment' values in the current buffer's commands.
+TRAMP passes the variables to a direct-async process as shell-quoted
+arguments."
+  (when (featurep 'tramp)
+    (cl-loop for entry in (buffer-local-value 'ghostel-environment buffer)
+             for hidden in (ghostel-debug--environment buffer)
+             unless (equal entry hidden)
+             do (goto-char (point-min))
+             (while (search-forward (tramp-shell-quote-argument entry) nil t)
+               (when (looking-at-p "[ \n]\\|\\'")
+                 (replace-match (concat (tramp-shell-quote-argument
+                                         (substring hidden 0 -1))
+                                        "…")
+                                t t))))))
+
+(defun ghostel-debug--cjk-font (window)
+  "Describe the font for CJK characters in WINDOW and its width in cells."
+  (with-selected-window window
+    (let* ((char "中")
+           (font (font-at 0 window (propertize char 'face 'default)))
+           (glyph (and font (aref (font-get-glyphs font 0 1 char) 0))))
+      (if (null glyph)
+          "(none)"
+        (format "%s, %d px wide (%.2f cells)"
+                (aref (query-font font) 0)
+                (aref glyph 4)
+                (/ (float (aref glyph 4)) (default-font-width)))))))
+
 ;;;###autoload
 (defun ghostel-debug-info (&optional with-remote-probes)
   "Display diagnostic info about the ghostel environment.
 Collects Emacs version, system info, native module state, frame and
 window geometry, terminal state, process info, and any non-default
 ghostel settings into *ghostel-debug* for pasting into bug reports.
+The values in `ghostel-environment' are left out, as they can be secret.
 
 Works in any buffer: buffer, window, and rendering sections are
 always reported for the invoking buffer; process/spawn/terminal
@@ -874,7 +913,7 @@ omit it when the connection itself is the suspected fault."
            (remote-buf
             (insert "Spawn env (set by ghostel, remote spawn):\n")
             (insert "  INSIDE_EMACS=ghostel\n")
-            (dolist (entry (sort (copy-sequence ghostel-environment) #'string<))
+            (dolist (entry (sort (ghostel-debug--environment src-buf) #'string<))
               (insert (format "  %s\n" entry)))
             (insert "(TERM/TERMINFO/TERM_PROGRAM/COLORTERM not pushed for remote\n")
             (insert " spawns - set by the on-remote /bin/sh -c preamble; see\n")
@@ -885,7 +924,7 @@ omit it when the connection itself is the suspected fault."
             (let* ((ghostel--terminfo-warned t)
                    (env (append (ghostel--terminal-env)
                                 (list "INSIDE_EMACS=ghostel")
-                                ghostel-environment)))
+                                (ghostel-debug--environment src-buf))))
               (dolist (entry (sort (copy-sequence env) #'string<))
                 (insert (format "  %s\n" entry))))))
           (insert "Pass-through (from Emacs):\n")
@@ -1025,6 +1064,8 @@ omit it when the connection itself is the suspected fault."
                                     (or (car mg) 0) (or (cdr mg) 0))))
                   (insert (format "Line numbers:        %s\n"
                                   (if dln-on (format "%s" dln-style) "off")))
+                  (insert (format "Truncate lines:      %s\n"
+                                  (buffer-local-value 'truncate-lines src-buf)))
                   (insert (format "Buffer windows:      %d\n"
                                   (length (get-buffer-window-list
                                            src-buf nil t)))))
@@ -1140,6 +1181,9 @@ omit it when the connection itself is the suspected fault."
                                          (not (string= resolved-font frame-font)))
                                     " [resolved differs - fallback or remap]"
                                   "")))
+                (when (display-graphic-p (window-frame win))
+                  (insert (format "CJK font:            %s\n"
+                                  (ghostel-debug--cjk-font win))))
                 (insert (format "line-spacing:        buf=%S  default-value=%S  frame=%S\n"
                                 lsp-buf lsp-default lsp-frame))
                 (insert (format "face-remapping:      %s\n"
@@ -1217,7 +1261,9 @@ omit it when the connection itself is the suspected fault."
                       (default (condition-case nil
                                    (eval (car std) t)
                                  (error :eval-error)))
-                      (current (symbol-value sym)))
+                      (current (if (eq sym 'ghostel-environment)
+                                   (ghostel-debug--environment src-buf)
+                                 (buffer-local-value sym src-buf))))
                  (unless (equal current default)
                    (push (list sym current default) changed))))))
           (if (null changed)
@@ -1229,6 +1275,7 @@ omit it when the connection itself is the suspected fault."
             (dolist (entry changed)
               (insert (format "%s: %S\n  default: %S\n"
                               (car entry) (nth 1 entry) (nth 2 entry))))))
+        (ghostel-debug--hide-command-environment src-buf)
         (goto-char (point-min)))
       ;; Read-only with `q' to quit (matches *Help*-style buffers).
       ;; `ghostel-debug-start' / `ghostel-debug-typing-latency' reset to

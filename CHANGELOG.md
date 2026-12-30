@@ -8,6 +8,8 @@ All notable changes to this project will be documented in this file.
 - `ghostel-fit-glyphs` scales the glyphs of a string that are taller than
   the font of the line showing it, for packages that show program status
   labels in a tab line or header line.
+- `ghostel-debug-info` shows `truncate-lines` and the font for CJK
+  characters, with its width in terminal cells.
 
 ### Changed
 - `global-visual-line-mode` no longer turns on in new ghostel buffers.  Rows
@@ -21,6 +23,8 @@ All notable changes to this project will be documented in this file.
 - `ghostel-tramp-shells` has an entry for the `rpc` method of
   emacs-tramp-rpc, so its terminals start the remote login shell instead of
   `/bin/sh`.
+- `ghostel-debug-info` shows only the names of the variables in
+  `ghostel-environment`, since the values can be secret.
 
 ### Fixed
 - An emoji status label and the password label keep the mode line at the
@@ -40,6 +44,9 @@ All notable changes to this project will be documented in this file.
   runs, as by a timer when a hook function waits for a process, signals an
   error.  The terminal was set up or its program started in another buffer
   instead, which erased that buffer's text or replaced its process.
+- `ghostel-debug-info` lists ghostel settings that are local to the terminal
+  buffer, such as those set in `ghostel-mode-hook`.  It showed only their
+  global values.
 
 ## [0.69.0] — 2026-12-16
 

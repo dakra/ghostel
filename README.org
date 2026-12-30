@@ -1601,6 +1601,32 @@ tables below group them by area; defaults shown are the out-of-the-box values.
 | =ghostel-glyph-scale-floor=         | =0.0=     | Minimum scale for glyphs that don't fit the cell (=0.0= preserves grid alignment; =1.0= renders CJK at natural size).                                                        |
 | =ghostel-line-spacing=              | =0=       | Extra vertical space below each row (int = pixels, float = fraction of line height).  Non-zero leaves gaps in box-drawing and block glyphs and between kitty image rows. |
 
+*** CJK fonts
+:properties:
+:custom_id: cjk-fonts
+:end:
+#+cindex: CJK fonts
+
+A terminal gives a Chinese, Japanese or Korean character two cells.  Ghostel
+scales down glyphs that don't fit, which can make them much smaller than the
+Latin text.  To avoid that, use one font for all text whose CJK characters are
+exactly two cells wide, such as Sarasa Mono, or fix the size of a separate CJK
+font at two cells, in a graphical frame and after setting the default font:
+
+#+begin_src emacs-lisp
+(dolist (script '(han kana cjk-misc bopomofo hangul))
+  (set-fontset-font t script (font-spec :family "Noto Sans CJK SC"
+                                        :size (* 2 (frame-char-width)))))
+#+end_src
+
+Rows with such text can be taller than the others.  A font with a fixed =:size=
+does not follow =text-scale-adjust=, and Ghostel cannot scale it: if it is wider
+than two cells, long rows run past the window edge.  The =cnfonts= package sets
+a fixed size too.  On the 对齐 (alignment) page of =M-x cnfonts-edit-profile=,
+lower the =CJKV= size until its sample is as wide as the =ASCII= one.
+
+=M-x ghostel-debug-info= shows the CJK font and its width in cells.
+
 ** Images
 
 | Variable                             | Default                     | Description                                                                      |
