@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.70.0] — 2026-12-30
+
 ### Added
 - `ghostel-fit-glyphs` scales the glyphs of a string that are taller than
   the font of the line showing it, for packages that show program status
@@ -25,6 +27,9 @@ All notable changes to this project will be documented in this file.
   `/bin/sh`.
 - `ghostel-debug-info` shows only the names of the variables in
   `ghostel-environment`, since the values can be secret.
+- Redraws take less time.  Emacs lays out the rows of a window once instead
+  of twice to align them with its bottom edge, and the check for a password
+  prompt no longer opens the terminal device of a native PTY.
 
 ### Fixed
 - A row that starts with Hebrew or Arabic text stays at the left edge.  It
