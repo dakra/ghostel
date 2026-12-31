@@ -532,6 +532,8 @@ The function sees the input text; a nil result falls through to the PTY."
                      (,(propertize "Try it" 'face '(:foreground "#999999")) nil)
                      ;; A saturated syntax-highlight color.
                      (,(propertize "Try it" 'face '(:foreground "#00aaaa")) nil)
+                     ;; A user-configured light-grey suggestion.
+                     (,(propertize "Try it" 'face '(:foreground "#dddddd")) nil)
                      ;; A grey right prompt after uncolored padding.
                      (,(concat "          " (propertize "RIGHT" 'face grey)) nil)
                      ;; Two different greys.
@@ -2021,6 +2023,270 @@ instead of being discarded."
               ;; The adopted span carries `ghostel-input'.
               (let ((start (marker-position ghostel--line-input-start)))
                 (should (eq (get-text-property start 'ghostel-input) t))))))
+      (kill-buffer buf))))
+
+(ert-deftest ghostel-test-line-mode-entry-excludes-autosuggestion ()
+  "Line mode adopts typed input but leaves a rendered suggestion outside."
+  (let ((buf (generate-new-buffer " *ghostel-test-line-adopt-suggestion*")))
+    (unwind-protect
+        (with-current-buffer buf
+          (ghostel-mode)
+          (ghostel-test--insert-rendered
+           (propertize "$ " 'ghostel-prompt t
+                       'face '(:foreground "#999999"))
+           (propertize "he" 'ghostel-input t
+                       'face '(:foreground "#00aaaa"))
+           (propertize "llo" 'ghostel-input t
+                       'face '(:foreground "#6b6e75")))
+          (let ((ghostel--term 'fake)
+                (ghostel--process 'fake-proc))
+            ;; ZLE's cursor sits after the typed prefix, before the
+            ;; app-drawn suggestion in the terminal grid.
+            (setq ghostel--cursor-char-pos 5)
+            (cl-letf (((symbol-function 'ghostel--alt-screen-p)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'process-live-p) (lambda (_p) t))
+                      ((symbol-function 'ghostel--write-pty) #'ignore)
+                      ((symbol-function 'ghostel--send-encoded) #'ignore)
+                      ((symbol-function 'ghostel--redraw-now) #'ignore)
+                      ((symbol-function 'ghostel--redraw) #'ignore)
+                      ((symbol-function 'ghostel--invalidate) #'ignore))
+              (ghostel-line-mode)
+              (should (equal (ghostel--line-mode-input-text) "he"))
+              (should (= ghostel--line-mode-adopted-count 2))
+              (should (= (point) 5))
+              (should (equal (cons (marker-position ghostel--line-input-start)
+                                   (marker-position ghostel--line-input-end))
+                             '(3 . 5)))
+              (should (invisible-p 5)))))
+      (kill-buffer buf))))
+
+(ert-deftest ghostel-test-line-mode-entry-hides-suggestion-matching-prompt ()
+  "An adopted suggestion hides even when its grey matches the prompt."
+  (let ((buf (generate-new-buffer " *ghostel-test-line-grey-prompt*"))
+        (grey '(:foreground "#6b6e75")))
+    (unwind-protect
+        (with-current-buffer buf
+          (ghostel-mode)
+          (ghostel-test--insert-rendered
+           (propertize "$ " 'ghostel-prompt t 'face grey)
+           (propertize "he" 'ghostel-input t
+                       'face '(:foreground "#00aaaa"))
+           (propertize "llo" 'ghostel-input t 'face grey))
+          (let ((ghostel--term 'fake)
+                (ghostel--process 'fake-proc))
+            (setq ghostel--cursor-char-pos 5)
+            (cl-letf (((symbol-function 'ghostel--alt-screen-p)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'process-live-p) (lambda (_p) t))
+                      ((symbol-function 'ghostel--write-pty) #'ignore)
+                      ((symbol-function 'ghostel--send-encoded) #'ignore)
+                      ((symbol-function 'ghostel--redraw-now) #'ignore)
+                      ((symbol-function 'ghostel--redraw) #'ignore)
+                      ((symbol-function 'ghostel--invalidate) #'ignore))
+              (ghostel-line-mode)
+              (should (equal (ghostel--line-mode-input-text) "he"))
+              (should (invisible-p 5))
+              (ghostel-semi-char-mode)
+              (should-not
+               (seq-some (lambda (ov)
+                           (overlay-get ov 'ghostel-suggestion))
+                         (overlays-in (point-min) (point-max)))))))
+      (kill-buffer buf))))
+
+(ert-deftest ghostel-test-line-mode-entry-hides-suggestion-before-rprompt ()
+  "A right prompt after padding does not prevent suggestion hiding."
+  (let ((buf (generate-new-buffer " *ghostel-test-line-rprompt*")))
+    (unwind-protect
+        (with-current-buffer buf
+          (ghostel-mode)
+          (ghostel-test--insert-rendered
+           (propertize "$ " 'ghostel-prompt t
+                       'face '(:foreground "#999999"))
+           (propertize "he" 'ghostel-input t
+                       'face '(:foreground "#00aaaa"))
+           (propertize "llo" 'ghostel-input t
+                       'face '(:foreground "#6b6e75"))
+           "          "
+           (propertize "[RP]" 'face '(:foreground "#6b6e75")))
+          (let ((ghostel--term 'fake)
+                (ghostel--process 'fake-proc))
+            (setq ghostel--cursor-char-pos 5)
+            (cl-letf (((symbol-function 'ghostel--alt-screen-p)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'process-live-p) (lambda (_p) t))
+                      ((symbol-function 'ghostel--redraw) #'ignore)
+                      ((symbol-function 'ghostel--invalidate) #'ignore))
+              (ghostel-line-mode)
+              (should (equal (ghostel--line-mode-input-text) "he"))
+              (should (invisible-p 5))
+              (should (invisible-p 7))
+              (should-not (invisible-p 8))
+              (should-not (invisible-p 18)))))
+      (kill-buffer buf))))
+
+(ert-deftest ghostel-test-line-mode-entry-splits-input-span-before-rprompt ()
+  "Suggestion detection stops before padding in one renderer input span."
+  (let ((buf (generate-new-buffer " *ghostel-test-line-one-span*")))
+    (unwind-protect
+        (with-current-buffer buf
+          (ghostel-mode)
+          (ghostel-test--insert-rendered
+           (propertize "$ " 'ghostel-prompt t
+                       'face '(:foreground "#999999"))
+           (propertize "he" 'ghostel-input t
+                       'face '(:foreground "#00aaaa"))
+           ;; Renderer input property continues through suggestion,
+           ;; padding, and the right prompt.
+           (propertize
+            "llo          [RP]" 'ghostel-input t
+            'face '(:foreground "#6b6e75")))
+          ;; Padding has no visible style even though the surrounding
+          ;; renderer span keeps `ghostel-input'.
+          (let ((inhibit-read-only t))
+            (remove-text-properties 8 18 '(face nil)))
+          (let ((ghostel--term 'fake)
+                (ghostel--process 'fake-proc))
+            (setq ghostel--cursor-char-pos 5)
+            (cl-letf (((symbol-function 'ghostel--alt-screen-p)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'process-live-p) (lambda (_p) t))
+                      ((symbol-function 'ghostel--redraw) #'ignore)
+                      ((symbol-function 'ghostel--invalidate) #'ignore))
+              (ghostel-line-mode)
+              (should (equal (ghostel--line-mode-input-text) "he"))
+              (should (equal (cons (marker-position ghostel--line-input-start)
+                                   (marker-position ghostel--line-input-end))
+                             '(3 . 5)))
+              (should (invisible-p 5))
+              (should-not (invisible-p 8))
+              (should-not (invisible-p 18)))))
+      (kill-buffer buf))))
+
+(ert-deftest ghostel-test-line-mode-entry-keeps-real-suffix-after-cursor ()
+  "A terminal cursor inside ordinary input does not truncate its suffix."
+  (let ((buf (generate-new-buffer " *ghostel-test-line-adopt-middle*")))
+    (unwind-protect
+        (with-current-buffer buf
+          (ghostel-mode)
+          (ghostel-test--insert-rendered
+           (propertize "$ " 'ghostel-prompt t
+                       'face '(:foreground "#999999"))
+           (propertize "hello" 'ghostel-input t
+                       'face '(:foreground "#00aaaa")))
+          (let ((ghostel--term 'fake)
+                (ghostel--process 'fake-proc))
+            (setq ghostel--cursor-char-pos 5)
+            (cl-letf (((symbol-function 'ghostel--alt-screen-p)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'process-live-p) (lambda (_p) t))
+                      ((symbol-function 'ghostel--redraw) #'ignore)
+                      ((symbol-function 'ghostel--invalidate) #'ignore))
+              (ghostel-line-mode)
+              (should (equal (ghostel--line-mode-input-text) "hello"))
+              (should (= ghostel--line-mode-adopted-count 5))
+              (should (= (point) 8))
+              (should (equal (cons (marker-position ghostel--line-input-start)
+                                   (marker-position ghostel--line-input-end))
+                             '(3 . 8))))))
+      (kill-buffer buf))))
+
+(ert-deftest ghostel-test-line-mode-entry-keeps-styled-real-suffix ()
+  "A grey token followed by styled input is not an autosuggestion."
+  (let ((buf (generate-new-buffer " *ghostel-test-line-styled-tail*")))
+    (unwind-protect
+        (with-current-buffer buf
+          (ghostel-mode)
+          (ghostel-test--insert-rendered
+           (propertize "$ " 'ghostel-prompt t
+                       'face '(:foreground "#999999"))
+           (propertize "ab" 'ghostel-input t
+                       'face '(:foreground "#ffffff"))
+           (propertize "cd" 'ghostel-input t
+                       'face '(:foreground "#6b6e75"))
+           (propertize "EF" 'ghostel-input t
+                       'face '(:foreground "#00aaaa")))
+          (let ((ghostel--term 'fake)
+                (ghostel--process 'fake-proc))
+            (setq ghostel--cursor-char-pos 5)
+            (cl-letf (((symbol-function 'ghostel--alt-screen-p)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'process-live-p) (lambda (_p) t))
+                      ((symbol-function 'ghostel--redraw) #'ignore)
+                      ((symbol-function 'ghostel--invalidate) #'ignore))
+              (ghostel-line-mode)
+              (should (equal (ghostel--line-mode-input-text) "abcdEF"))
+              (should (equal (cons (marker-position ghostel--line-input-start)
+                                   (marker-position ghostel--line-input-end))
+                             '(3 . 9))))))
+      (kill-buffer buf))))
+
+(ert-deftest ghostel-test-line-mode-entry-redraw-does-not-reenter ()
+  "Synchronous entry redraw does not run line-mode entry recursively."
+  (let ((buf (generate-new-buffer " *ghostel-test-line-entry-guard*"))
+        (entries 0))
+    (unwind-protect
+        (with-current-buffer buf
+          (ghostel-mode)
+          (ghostel-test--insert-rendered
+           (propertize "$ " 'ghostel-prompt t))
+          (let ((ghostel--term 'fake)
+                (ghostel--process 'fake-proc)
+                (ghostel--pending-redraw t)
+                (ghostel--pending-initial-line-mode t))
+            (setq ghostel--cursor-char-pos 3)
+            (cl-letf (((symbol-function 'ghostel--alt-screen-p)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'process-live-p) (lambda (_p) t))
+                      ((symbol-function 'ghostel--redraw-now)
+                       (lambda (&rest _)
+                         (setq ghostel--pending-redraw nil)
+                         (ghostel--line-mode-post-redraw)))
+                      ((symbol-function 'ghostel--line-mode-enter-1)
+                       (lambda () (setq entries (1+ entries)) t)))
+              (ghostel--line-mode-enter)
+              (should (= entries 1)))))
+      (kill-buffer buf))))
+
+(ert-deftest ghostel-test-line-mode-entry-materializes-pending-suggestion ()
+  "Entry redraws pending shell output before finding the input boundary."
+  (let ((buf (generate-new-buffer " *ghostel-test-line-pending-suggestion*"))
+        redrawn)
+    (unwind-protect
+        (with-current-buffer buf
+          (ghostel-mode)
+          ;; The buffer still shows the prefix from the prior frame.
+          (ghostel-test--insert-rendered
+           (propertize "$ " 'ghostel-prompt t
+                       'face '(:foreground "#999999"))
+           (propertize "he" 'ghostel-input t
+                       'face '(:foreground "#00aaaa")))
+          (let ((ghostel--term 'fake)
+                (ghostel--process 'fake-proc)
+                (ghostel--pending-redraw t))
+            (setq ghostel--cursor-char-pos 5)
+            (cl-letf (((symbol-function 'ghostel--alt-screen-p)
+                       (lambda (&rest _) nil))
+                      ((symbol-function 'process-live-p) (lambda (_p) t))
+                      ((symbol-function 'ghostel--redraw-now)
+                       (lambda (&rest _)
+                         (setq redrawn t
+                               ghostel--pending-redraw nil)
+                         (let ((inhibit-read-only t)
+                               (inhibit-modification-hooks t))
+                           (goto-char (point-max))
+                           (insert (propertize
+                                    "llo" 'ghostel-input t
+                                    'face '(:foreground "#6b6e75"))))))
+                      ((symbol-function 'ghostel--redraw) #'ignore)
+                      ((symbol-function 'ghostel--invalidate) #'ignore))
+              (ghostel-line-mode)
+              (should redrawn)
+              (should (equal (ghostel--line-mode-input-text) "he"))
+              (should (= (point) 5))
+              (should (equal (cons (marker-position ghostel--line-input-start)
+                                   (marker-position ghostel--line-input-end))
+                             '(3 . 5))))))
       (kill-buffer buf))))
 
 (ert-deftest ghostel-test-line-mode-preserves-status-below-prompt ()
