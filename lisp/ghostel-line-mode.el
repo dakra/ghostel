@@ -36,6 +36,7 @@
 (declare-function ghostel--write-pty "ghostel-module")
 (declare-function ghostel-alt-screen-p "ghostel")
 (declare-function ghostel-beginning-of-input-or-line "ghostel")
+(declare-function ghostel-input-mode "ghostel")
 (declare-function ghostel-input-start-point "ghostel")
 (declare-function bash-completion-capf-nonexclusive "bash-completion")
 (declare-function bash-completion-require-process "bash-completion")
@@ -139,6 +140,16 @@ marker to advance with the new character.  Bounding the input by an
 explicit marker (rather than `point-max') keeps content past the
 prompt — e.g. a status bar drawn below the prompt row — out of the
 snapshot read and out of the renderer's clobber path.")
+
+(defun ghostel-line-input-bounds ()
+  "Return active line-mode input bounds as (START . END), or nil.
+START and END are integer buffer positions."
+  (when (and (eq (ghostel-input-mode) 'line)
+             (markerp ghostel--line-input-start)
+             (markerp ghostel--line-input-end))
+    (let ((start (marker-position ghostel--line-input-start))
+          (end (marker-position ghostel--line-input-end)))
+      (and start end (<= start end) (cons start end)))))
 
 (defvar-local ghostel--line-mode-history nil
   "History ring of inputs submitted via `ghostel-line-mode-send'.
@@ -303,10 +314,15 @@ Text after END-POS, such as an app's suggestion or status rows, is
 renderer-owned like the scrollback.  Insertion at END-POS stays legal
 because `read-only' is not front-sticky.  Insertion at MARKER-POS stays
 legal because the last character before it is rear-nonsticky, which
-also stops typed input from inheriting the prompt's `face'."
+also stops typed input from inheriting the prompt's `face'.  The first
+scrollback character makes `read-only' front-sticky so insertion at
+`point-min' cannot bypass the boundary."
   (let ((inhibit-read-only t))
     (put-text-property (point-min) marker-pos 'read-only t)
     (put-text-property end-pos (point-max) 'read-only t)
+    (when (< (point-min) marker-pos)
+      (put-text-property (point-min) (1+ (point-min))
+                         'front-sticky '(read-only)))
     (when (> marker-pos (point-min))
       (put-text-property (1- marker-pos) marker-pos
                          'rear-nonsticky t))))
@@ -753,12 +769,13 @@ the trailing redraw.  Used by `ghostel--line-mode-pause' inside
   (ghostel--line-mode-delete-input)
   (remove-hook 'after-change-functions #'ghostel--line-mode-hide-suggestion t)
   (remove-overlays (point-min) (point-max) 'ghostel-suggestion t)
-  ;; Drop the `read-only' and `rear-nonsticky' properties that
+  ;; Drop the line-mode boundary properties that
   ;; protected the scrollback region during line mode; the caller's
   ;; `ghostel--sync-read-only' restores the buffer-wide barrier.
   (let ((inhibit-read-only t))
     (remove-text-properties (point-min) (point-max)
-                            '(read-only nil rear-nonsticky nil)))
+                            '(read-only nil rear-nonsticky nil
+                              front-sticky nil)))
   (when (markerp ghostel--line-input-start)
     (set-marker ghostel--line-input-start nil))
   (when (markerp ghostel--line-input-end)

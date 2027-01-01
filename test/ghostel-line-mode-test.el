@@ -32,6 +32,23 @@ native module."
            ,@body)
        (kill-buffer buf))))
 
+(ert-deftest ghostel-test-input-mode-accessor ()
+  "The public accessor reports the current input mode."
+  (with-temp-buffer
+    (setq-local ghostel--input-mode 'line)
+    (should (eq (ghostel-input-mode) 'line))))
+
+(ert-deftest ghostel-test-line-input-bounds-public-api ()
+  "The public bounds API exposes active line-mode markers only."
+  (with-temp-buffer
+    (insert "prompt input")
+    (setq-local ghostel--input-mode 'line
+                ghostel--line-input-start (copy-marker 8 nil)
+                ghostel--line-input-end (copy-marker 13 t))
+    (should (equal (ghostel-line-input-bounds) '(8 . 13)))
+    (setq ghostel--input-mode 'semi-char)
+    (should-not (ghostel-line-input-bounds))))
+
 (ert-deftest ghostel-test-line-mode-live-redraws-preserve-input ()
   "Line mode redraws live; in-progress input survives via snapshot/restore.
 Output keeps streaming around the prompt while the user composes,
@@ -1499,11 +1516,10 @@ normally."
               (ghostel-line-mode)
               ;; The scrollback region carries the read-only property.
               (should (get-text-property (point-min) 'read-only))
-              ;; Attempting to edit in the MIDDLE of the scrollback
-              ;; region errors.  (Emacs allows insertion right at
-              ;; point-min because the new text goes "before" the
-              ;; read-only region, not inside it — that is a known
-              ;; property-read-only quirk and we do not fight it.)
+              ;; Insertion at either point-min or the middle of the
+              ;; scrollback region is rejected.
+              (goto-char (point-min))
+              (should-error (insert "x") :type 'text-read-only)
               (goto-char 5)
               (should-error (insert "x") :type 'text-read-only)
               ;; Typing at the marker (inside the input region) works.
